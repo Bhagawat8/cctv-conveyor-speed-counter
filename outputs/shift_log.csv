@@ -1,0 +1,11 @@
+id,line_name,track_id,timestamp_iso,speed_cm_s,belt_speed_cm_s,area_cm2,class_name,dwell_s
+733,Packaging Line A,10,2026-12-11T12:01:42+00:00,38.04,38.33,221.77,item,3.15
+732,Packaging Line A,9,2026-12-11T12:01:42+00:00,38.07,37.68,219.38,item,3.05
+731,Packaging Line A,8,2026-12-11T12:01:40+00:00,37.95,38.28,253.41,item,3.2
+730,Packaging Line A,7,2026-12-11T12:01:37+00:00,35.97,37.84,170.58,item,7.2
+729,Packaging Line A,4,2026-12-11T12:01:37+00:00,35.11,38.57,160.31,item,10.65
+728,Packaging Line A,6,2026-12-11T12:01:31+00:00,33.37,28.83,212.91,item,2.7
+727,Packaging Line A,5,2026-12-11T12:01:31+00:00,36.0,35.59,212.2,item,2.6
+726,Packaging Line A,3,2026-12-11T12:01:29+00:00,35.96,34.77,279.0,item,4.75
+725,Packaging Line A,2,2026-12-11T12:01:27+00:00,36.01,38.53,234.0,item,4.05
+724,Packaging Line A,1,2026-12-11T12:01:26+00:00,35.99,35.59,265.22,item,3.0

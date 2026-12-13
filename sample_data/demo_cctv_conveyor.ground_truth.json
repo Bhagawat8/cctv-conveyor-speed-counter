@@ -1,0 +1,11 @@
+{
+  "video_path": "C:\\Users\\dell\\Documents\\guardexAI\\task1_conveyor_counter\\sample_data\\demo_cctv_conveyor.mp4",
+  "width": 960,
+  "height": 540,
+  "fps": 20.0,
+  "duration_s": 22.0,
+  "total_frames": 440,
+  "expected_passed_count": 10,
+  "total_spawned": 10,
+  "belt_speed_moving_cm_s": 36.0
+}

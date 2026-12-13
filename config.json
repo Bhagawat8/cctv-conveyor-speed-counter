@@ -1,0 +1,77 @@
+{
+  "line_name": "Packaging Line A",
+  "source": "sample_data/demo_cctv_conveyor.mp4",
+  "target_fps": 20.0,
+  "process_width": 960,
+  "db_path": "outputs/guardex_telemetry.sqlite3",
+  "api_key": null,
+  "calibration": {
+    "belt_quad": [
+      [
+        0.1458,
+        0.4074
+      ],
+      [
+        0.8958,
+        0.3519
+      ],
+      [
+        0.9583,
+        0.7778
+      ],
+      [
+        0.0833,
+        0.8333
+      ]
+    ],
+    "normalized_coords": true,
+    "direction": "left_to_right",
+    "belt_length_cm": 180.0,
+    "belt_width_cm": 60.0,
+    "counting_line_ratio": 0.65,
+    "rectified_width_px": 480,
+    "anchor_y_ratio": 0.72
+  },
+  "detector": {
+    "mode": "classical",
+    "detect_space": "rectified",
+    "min_object_area_cm2": 45.0,
+    "max_object_area_cm2": 2500.0,
+    "typical_single_area_cm2": 240.0,
+    "split_touching_objects": true,
+    "watershed_area_trigger_ratio": 1.65,
+    "watershed_min_peak_dist_cm": 8.5,
+    "shadow_suppression": true,
+    "illumination_normalization": true,
+    "mog2_var_threshold": 26.0,
+    "mog2_history": 350,
+    "slow_freeze_speed_cm_s": 8.0,
+    "warmup_frames": 12,
+    "roi_vertical_expand_ratio": 0.35,
+    "onnx_model_path": null,
+    "onnx_input_size": 416,
+    "onnx_conf_threshold": 0.35,
+    "onnx_nms_iou": 0.45,
+    "onnx_class_names": [],
+    "camera_roi_max_dim": 420
+  },
+  "belt_speed": {
+    "ema_alpha": 0.3,
+    "deadband_cm_s": 1.2,
+    "max_realistic_speed_cm_s": 300.0,
+    "object_dilation_px": 12,
+    "min_features": 12,
+    "max_features": 140,
+    "use_phase_correlation_fallback": true
+  },
+  "tracker": {
+    "max_disappeared_frames": 12,
+    "max_match_distance_cm": 24.0,
+    "min_hits_to_count": 3,
+    "speed_ema_alpha": 0.35,
+    "stationary_deadband_cm_s": 1.2,
+    "jam_belt_min_speed_cm_s": 6.0,
+    "jam_speed_ratio_threshold": 0.3,
+    "jam_min_duration_s": 1.5
+  }
+}

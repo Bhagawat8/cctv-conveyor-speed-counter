@@ -1,0 +1,37 @@
+Two short, open-ended tasks. We want to see how you think.
+
+• We are building for real time on edge devices, so keep your speed and model choice sensible: small, lightweight models only, no large state-of-the-art models.
+• Think like Guardex: build it as if it will run on a real factory camera tomorrow.
+• CCTV-like footage: not 4K, fixed camera, slightly off-angle. The closer to real CCTV, the better.
+• AI tools are allowed, but write your explanations in your own words.
+• Upload your files directly in this form (Google sign-in needed). Any GitHub link must be public.
+
+A few things to keep in mind:
+• We build for real time on edge devices, so keep your speed and model choice sensible.
+• You will need to sign in with a Google account to upload files.
+• AI tools are allowed, but the written answers must be in your own words.
+
+Task 1 – Real-time conveyor belt counter
+THE SCENARIO
+A CCTV camera watches a conveyor belt in a factory. The plant manager wants three
+numbers, live:
+1. How many objects have passed.
+2. The speed of each object.
+3. The speed of the belt itself.
+YOUR TASK
+Recreate this set-up (any moving surface and any objects) and build a real-time system that
+gives these three numbers from the camera feed. How you do it is up to you. Think about
+what really happens on a line: objects touching, uneven spacing, the belt slowing or
+stopping, changing light.
+SUBMIT
+Your code, a video of it running, a short plan of action, and a few lines in your own words.
+
+Task 2 – Find the objects without an object detector
+THE SCENARIO
+A new product shows up on the line tomorrow. No labelled data, no time to train a detector, but we still need to find every instance of it on camera.
+
+YOUR TASK
+Take one photo with 4–5 apples and 4–5 oranges (or similar items such as bottles or cartons) and find and label every instance.
+
+THE RULE
+No YOLO and no pre-trained detector of any kind (SSD, Faster R-CNN, DETR, SAM, Grounding DINO, OWL-ViT, VLMs). Take the classical computer vision route. Think about how you would search the image, describe a region, and decide what counts as a match. Keep it light enough for an edge device.

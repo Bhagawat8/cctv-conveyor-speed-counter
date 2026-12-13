@@ -1,0 +1,58 @@
+{
+  "line_name": "Case Taper Roller Line (Real Video)",
+  "source": "sample_data/8686-213189350.mp4",
+  "target_fps": 30.0,
+  "process_width": 960,
+  "db_path": "outputs/real_box_telemetry.sqlite3",
+  "calibration": {
+    "belt_quad": [
+      [0.36, 0.53],
+      [0.98, 0.68],
+      [0.98, 0.96],
+      [0.36, 0.72]
+    ],
+    "normalized_coords": true,
+    "direction": "left_to_right",
+    "belt_length_cm": 140.0,
+    "belt_width_cm": 50.0,
+    "counting_line_ratio": 0.65,
+    "rectified_width_px": 480,
+    "anchor_y_ratio": 0.85
+  },
+  "detector": {
+    "mode": "classical",
+    "detect_space": "camera_roi",
+    "min_object_area_cm2": 220.0,
+    "max_object_area_cm2": 7500.0,
+    "typical_single_area_cm2": 2600.0,
+    "split_touching_objects": true,
+    "watershed_area_trigger_ratio": 1.48,
+    "watershed_min_peak_dist_cm": 24.0,
+    "shadow_suppression": true,
+    "illumination_normalization": true,
+    "mog2_var_threshold": 24.0,
+    "mog2_history": 400,
+    "slow_freeze_speed_cm_s": 5.0,
+    "warmup_frames": 25,
+    "roi_vertical_expand_ratio": 0.95
+  },
+  "belt_speed": {
+    "ema_alpha": 0.3,
+    "deadband_cm_s": 1.2,
+    "max_realistic_speed_cm_s": 300.0,
+    "object_dilation_px": 12,
+    "min_features": 12,
+    "max_features": 140,
+    "use_phase_correlation_fallback": true
+  },
+  "tracker": {
+    "max_disappeared_frames": 15,
+    "max_match_distance_cm": 28.0,
+    "min_hits_to_count": 3,
+    "speed_ema_alpha": 0.35,
+    "stationary_deadband_cm_s": 1.2,
+    "jam_belt_min_speed_cm_s": 6.0,
+    "jam_speed_ratio_threshold": 0.3,
+    "jam_min_duration_s": 1.5
+  }
+}

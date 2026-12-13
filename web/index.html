@@ -1,0 +1,664 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Guardex Edge | Conveyor Monitor</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><circle cx='8' cy='8' r='7' fill='%2338bdf8'/></svg>" />
+  <style>
+    :root {
+      --bg: #0b1120;
+      --panel: #111827;
+      --panel-alt: #172033;
+      --border: #1e293b;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --green: #22c55e;
+      --amber: #f59e0b;
+      --red: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+    }
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 12px 22px;
+      background: var(--panel);
+      border-bottom: 1px solid var(--border);
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .brand { display: flex; align-items: center; gap: 12px; }
+    .logo-dot {
+      width: 12px; height: 12px; border-radius: 50%;
+      background: var(--accent); box-shadow: 0 0 10px var(--accent);
+    }
+    .brand h1 { font-size: 16px; margin: 0; letter-spacing: 0.4px; }
+    .brand span { font-size: 12px; color: var(--muted); }
+    .controls { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    button, select, input[type="text"], input[type="number"] {
+      background: var(--panel-alt);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 7px 11px;
+      font-size: 13px;
+    }
+    button { cursor: pointer; font-weight: 500; transition: 0.15s; }
+    button:hover { border-color: var(--accent); }
+    button.primary { background: #0284c7; border-color: #0284c7; }
+    button.primary:hover { background: #0369a1; }
+    button.danger { background: #7f1d1d; border-color: #991b1b; }
+    .badge {
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      background: #1e293b;
+      color: var(--text);
+    }
+    .badge.RUNNING { background: rgba(34,197,94,0.18); color: #4ade80; border: 1px solid rgba(34,197,94,0.4); }
+    .badge.STOPPED, .badge.JAM, .badge.JAMMED { background: rgba(239,68,68,0.18); color: #f87171; border: 1px solid rgba(239,68,68,0.4); }
+    .badge.SLOW, .badge.PAUSED { background: rgba(245,158,11,0.18); color: #fbbf24; border: 1px solid rgba(245,158,11,0.4); }
+    .badge.IDLE { background: rgba(56,189,248,0.16); color: #7dd3fc; border: 1px solid rgba(56,189,248,0.38); }
+
+    main {
+      display: grid;
+      grid-template-columns: 1.6fr 1fr;
+      gap: 16px;
+      padding: 16px 22px;
+      max-width: 1540px;
+      margin: 0 auto;
+    }
+    @media (max-width: 1080px) { main { grid-template-columns: 1fr; } }
+
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px;
+    }
+    .card h2 {
+      margin: 0 0 10px;
+      font-size: 13px;
+      text-transform: uppercase;
+      letter-spacing: 0.7px;
+      color: var(--muted);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 12px;
+      margin-bottom: 14px;
+    }
+    .kpi {
+      background: var(--panel-alt);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 12px 14px;
+    }
+    .kpi-label { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.5px; }
+    .kpi-val {
+      font-size: 28px;
+      font-weight: 700;
+      margin-top: 4px;
+      font-variant-numeric: tabular-nums;
+      color: var(--text);
+    }
+    .kpi-sub { font-size: 12px; color: var(--accent); margin-top: 2px; font-variant-numeric: tabular-nums; }
+
+    .video-wrap {
+      position: relative;
+      background: #020617;
+      border-radius: 8px;
+      overflow: hidden;
+      border: 1px solid var(--border);
+      min-height: 280px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .video-wrap img { width: 100%; height: auto; display: block; }
+
+    .source-bar {
+      margin-top: 12px;
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      align-items: center;
+    }
+    .source-bar input[type="text"] { flex: 1; min-width: 210px; }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+      font-variant-numeric: tabular-nums;
+    }
+    th, td {
+      text-align: left;
+      padding: 7px 8px;
+      border-bottom: 1px solid var(--border);
+    }
+    th { color: var(--muted); font-weight: 600; font-size: 11px; text-transform: uppercase; }
+    .scroll-box { max-height: 190px; overflow-y: auto; }
+    canvas#speedChart { width: 100%; height: 150px; background: #090f1d; border-radius: 8px; border: 1px solid var(--border); }
+
+    .alert-row {
+      padding: 7px 10px;
+      border-radius: 6px;
+      margin-bottom: 6px;
+      font-size: 12px;
+      background: var(--panel-alt);
+      border-left: 3px solid var(--accent);
+    }
+    .alert-row.warning { border-left-color: var(--amber); }
+    .alert-row.critical { border-left-color: var(--red); }
+
+    /* Modal for 4-corner perspective calibration */
+    .modal-backdrop {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: rgba(2, 6, 23, 0.84);
+      z-index: 50;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      max-width: 960px;
+      width: 100%;
+      max-height: 92vh;
+      overflow-y: auto;
+      padding: 16px;
+    }
+    .cal-canvas-wrap {
+      position: relative;
+      display: flex;
+      justify-content: center;
+      width: 100%;
+      margin: 10px 0;
+    }
+    canvas#calCanvas {
+      max-width: 100%;
+      max-height: 52vh;
+      width: auto;
+      height: auto;
+      border-radius: 8px;
+      border: 1px solid var(--accent);
+      cursor: crosshair;
+      display: block;
+    }
+    .cal-inputs {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(120px, 1fr));
+      gap: 10px;
+      margin-top: 8px;
+    }
+    .cal-inputs label { font-size: 12px; color: var(--muted); display: flex; flex-direction: column; gap: 4px; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <div class="logo-dot"></div>
+      <div>
+        <h1>GUARDEX EDGE — CONVEYOR SUPERVISOR</h1>
+        <span id="metaLine">Connecting to edge pipeline...</span>
+      </div>
+    </div>
+    <div class="controls">
+      <span id="statusBadge" class="badge">INITIALIZING</span>
+      <button onclick="openCalibration()">Calibrate Belt ROI</button>
+      <button onclick="togglePause()" id="pauseBtn">Pause</button>
+      <button onclick="resetShift()" class="danger">Reset Shift</button>
+      <a href="/api/export.csv"><button class="primary">Export CSV</button></a>
+    </div>
+  </header>
+
+  <main>
+    <section>
+      <div class="kpi-grid">
+        <div class="kpi">
+          <div class="kpi-label">Objects Passed</div>
+          <div class="kpi-val" id="kpiCount">0</div>
+          <div class="kpi-sub" id="kpiIpm">0.0 items/min</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-label">Belt Surface Speed</div>
+          <div class="kpi-val" id="kpiBelt">0.0 cm/s</div>
+          <div class="kpi-sub" id="kpiBeltMs">0.000 m/s (optical flow)</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-label">Active Items on Belt</div>
+          <div class="kpi-val" id="kpiActive">0</div>
+          <div class="kpi-sub" id="kpiFps">0.0 FPS · Classical CV</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>
+          <span>Live CCTV Conveyor Analytics Feed</span>
+          <span id="sourceLabel" style="font-weight:400;font-size:12px;"></span>
+        </h2>
+        <div class="video-wrap">
+          <img id="liveFeed" src="/api/stream" alt="Live Conveyor Stream" />
+        </div>
+        <div class="source-bar">
+          <input type="text" id="sourceInput" placeholder="Video path, webcam (0), or rtsp://..." />
+          <select id="detectorMode" onchange="toggleOnnxInput()">
+            <option value="classical">Classical Edge CV</option>
+            <option value="onnx">Lightweight ONNX</option>
+          </select>
+          <select id="detectSpace" title="Detection coordinate space">
+            <option value="rectified">Flat Belt (Rectified)</option>
+            <option value="camera_roi">3D Boxes / Side View (ROI)</option>
+          </select>
+          <input type="text" id="onnxModelInput" placeholder="Path to .onnx model" style="display:none;min-width:170px;" />
+          <button class="primary" onclick="applySource()">Apply Source</button>
+          <input type="file" id="uploadFile" accept="video/*" style="display:none" onchange="uploadVideo(this)" />
+          <button onclick="document.getElementById('uploadFile').click()">Upload Video</button>
+        </div>
+        <div id="detectorStatusBar" style="margin-top:6px;font-size:12px;color:var(--muted);"></div>
+      </div>
+    </section>
+
+    <section style="display:flex;flex-direction:column;gap:14px;">
+      <div class="card">
+        <h2>
+          <span>Speed Telemetry (Belt vs Objects)</span>
+          <span style="font-size:11px;font-weight:400;">Cyan = Belt · Green = Avg Object</span>
+        </h2>
+        <canvas id="speedChart" width="520" height="150"></canvas>
+      </div>
+
+      <div class="card">
+        <h2><span>Live Per-Object Speeds</span><span id="activeSub">On Belt</span></h2>
+        <div class="scroll-box">
+          <table>
+            <thead>
+              <tr><th>Track ID</th><th>Speed (cm/s)</th><th>m/s</th><th>Status</th></tr>
+            </thead>
+            <tbody id="activeTable">
+              <tr><td colspan="4" style="color:var(--muted);">No items currently on belt</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2><span>Operational Alerts</span><span>Guardex Watchdog</span></h2>
+        <div class="scroll-box" id="alertsBox">
+          <div style="color:var(--muted);font-size:12px;">No alerts yet.</div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2><span>Recently Counted Items</span><span>SQLite Log</span></h2>
+        <div class="scroll-box">
+          <table>
+            <thead>
+              <tr><th>Track</th><th>Object Speed</th><th>Belt Speed</th><th>Time (UTC)</th></tr>
+            </thead>
+            <tbody id="passedTable"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Calibration Modal -->
+  <div class="modal-backdrop" id="calModal">
+    <div class="modal">
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <strong>Perspective Homography Calibration — Drag the 4 Belt Corners</strong>
+        <button onclick="closeCalibration()">Close</button>
+      </div>
+      <div class="cal-canvas-wrap">
+        <canvas id="calCanvas" width="960" height="540"></canvas>
+      </div>
+      <div class="cal-inputs">
+        <label>Travel Direction
+          <select id="calDir" onchange="drawCalCanvas()">
+            <option value="left_to_right">Left → Right</option>
+            <option value="right_to_left">Right → Left</option>
+            <option value="top_to_bottom">Top → Bottom</option>
+            <option value="bottom_to_top">Bottom → Top</option>
+          </select>
+        </label>
+        <label>Belt Length (cm)
+          <input type="number" id="calLen" value="180" min="10" step="1" />
+        </label>
+        <label>Belt Width (cm)
+          <input type="number" id="calWid" value="60" min="10" step="1" />
+        </label>
+        <label>Counting Gate (%)
+          <input type="number" id="calGate" value="65" min="10" max="90" step="1" oninput="drawCalCanvas()" />
+        </label>
+      </div>
+      <div style="margin-top:12px;display:flex;justify-content:flex-end;gap:10px;">
+        <button onclick="closeCalibration()">Cancel</button>
+        <button class="primary" onclick="saveCalibration()">Save & Apply Calibration</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const beltHistory = [];
+    const objHistory = [];
+    const maxHistory = 80;
+    let currentCalibration = null;
+    let modeSyncedOnce = false;
+
+    function toggleOnnxInput() {
+      const m = document.getElementById('detectorMode').value;
+      document.getElementById('onnxModelInput').style.display = m === 'onnx' ? 'inline-block' : 'none';
+    }
+
+    async function pollMetrics() {
+      try {
+        const res = await fetch('/api/metrics');
+        const m = await res.json();
+        currentCalibration = m.calibration;
+
+        document.getElementById('kpiCount').textContent = m.total_count;
+        document.getElementById('kpiIpm').textContent = `${m.items_per_minute.toFixed(1)} items/min`;
+        document.getElementById('kpiBelt').textContent = `${m.belt_speed_cm_s.toFixed(1)} cm/s`;
+        document.getElementById('kpiBeltMs').textContent = `${m.belt_speed_m_s.toFixed(3)} m/s (${m.belt_method}, conf ${m.belt_confidence})`;
+        document.getElementById('kpiActive').textContent = m.active_objects.length;
+        document.getElementById('kpiFps').textContent = `${m.processing_fps.toFixed(1)} FPS · ${m.detector_mode.toUpperCase()}`;
+        document.getElementById('sourceLabel').textContent = m.source;
+        const camState = m.camera_connected === false ? `RECONNECTING (#${m.reconnect_count || 0})` : 'STREAM OK';
+        document.getElementById('metaLine').textContent = `Frame #${m.frame_index} · Mode: ${m.detector_mode} (${m.detect_space || 'rectified'}) · ${camState}`;
+        document.getElementById('detectorStatusBar').textContent = m.detector_status || '';
+        document.getElementById('pauseBtn').textContent = m.paused ? 'Resume' : 'Pause';
+
+        if (!modeSyncedOnce && m.detector_mode) {
+          document.getElementById('detectorMode').value = m.detector_mode;
+          if (m.detect_space) document.getElementById('detectSpace').value = m.detect_space;
+          toggleOnnxInput();
+          modeSyncedOnce = true;
+        }
+
+        const badge = document.getElementById('statusBadge');
+        if (m.paused) {
+          badge.textContent = 'PAUSED';
+          badge.className = 'badge PAUSED';
+        } else {
+          badge.textContent = m.line_status;
+          badge.className = 'badge ' + m.line_status.split(' ')[0];
+        }
+
+        if (!document.getElementById('sourceInput').value) {
+          document.getElementById('sourceInput').value = m.source;
+        }
+
+        // Active objects table
+        const tbody = document.getElementById('activeTable');
+        if (m.active_objects.length === 0) {
+          tbody.innerHTML = '<tr><td colspan="4" style="color:var(--muted);">No items currently on belt</td></tr>';
+        } else {
+          tbody.innerHTML = m.active_objects.map(o => `
+            <tr>
+              <td>#${o.track_id}</td>
+              <td><strong>${o.speed_cm_s.toFixed(1)}</strong></td>
+              <td>${o.speed_m_s.toFixed(3)}</td>
+              <td><span class="badge ${o.status === 'MOVING' ? 'RUNNING' : o.status}">${o.status}</span></td>
+            </tr>
+          `).join('');
+        }
+
+        // Alerts
+        const alertsBox = document.getElementById('alertsBox');
+        if (m.alerts && m.alerts.length > 0) {
+          alertsBox.innerHTML = m.alerts.map(a => `
+            <div class="alert-row ${a.severity}">
+              <strong>${a.event_type}</strong> · ${a.message}
+              <div style="color:var(--muted);font-size:11px;">${a.timestamp_iso}</div>
+            </div>
+          `).join('');
+        } else {
+          alertsBox.innerHTML = '<div style="color:var(--muted);font-size:12px;">No alerts yet.</div>';
+        }
+
+        // Recent passed
+        const ptbody = document.getElementById('passedTable');
+        if (m.recent_passed) {
+          ptbody.innerHTML = m.recent_passed.map(p => `
+            <tr>
+              <td>#${p.track_id}</td>
+              <td>${Number(p.speed_cm_s).toFixed(1)} cm/s</td>
+              <td>${Number(p.belt_speed_cm_s).toFixed(1)} cm/s</td>
+              <td>${p.timestamp_iso.replace('T', ' ').replace('+00:00', '')}</td>
+            </tr>
+          `).join('');
+        }
+
+        // Speed history chart
+        const avgObj = m.active_objects.length
+          ? m.active_objects.reduce((s, o) => s + o.speed_cm_s, 0) / m.active_objects.length
+          : 0;
+        beltHistory.push(m.belt_speed_cm_s);
+        objHistory.push(avgObj);
+        if (beltHistory.length > maxHistory) beltHistory.shift();
+        if (objHistory.length > maxHistory) objHistory.shift();
+        drawChart();
+      } catch (err) {
+        console.error(err);
+      }
+    }
+
+    function drawChart() {
+      const c = document.getElementById('speedChart');
+      const ctx = c.getContext('2d');
+      const w = c.width, h = c.height;
+      ctx.clearRect(0, 0, w, h);
+      const maxY = Math.max(50, ...beltHistory, ...objHistory) * 1.15;
+      const padL = 42;
+
+      // Grid lines & Y-axis speed ticks (cm/s)
+      ctx.strokeStyle = '#1e293b';
+      ctx.fillStyle = '#64748b';
+      ctx.font = '10px sans-serif';
+      ctx.lineWidth = 1;
+      [0, 0.25, 0.5, 0.75, 1.0].forEach((frac) => {
+        const y = h - 10 - frac * (h - 22);
+        const val = Math.round(frac * maxY);
+        ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(w, y); ctx.stroke();
+        ctx.fillText(String(val), 4, y + 3);
+      });
+
+      const drawSeries = (arr, color) => {
+        if (arr.length < 2) return;
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        arr.forEach((v, i) => {
+          const x = padL + (i / (maxHistory - 1)) * (w - padL - 6);
+          const y = h - 10 - (v / maxY) * (h - 22);
+          if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+        });
+        ctx.stroke();
+      };
+      drawSeries(beltHistory, '#38bdf8');
+      drawSeries(objHistory, '#22c55e');
+    }
+
+    async function togglePause() {
+      await fetch('/api/control/pause', { method: 'POST' });
+      pollMetrics();
+    }
+
+    async function resetShift() {
+      await fetch('/api/control/reset', { method: 'POST' });
+      beltHistory.length = 0;
+      objHistory.length = 0;
+      pollMetrics();
+    }
+
+    async function applySource() {
+      const src = document.getElementById('sourceInput').value.trim();
+      const mode = document.getElementById('detectorMode').value;
+      const space = document.getElementById('detectSpace').value;
+      const onnxPath = document.getElementById('onnxModelInput').value.trim() || null;
+      await fetch('/api/source', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ source: src, loop: true, detector_mode: mode, detect_space: space, onnx_model_path: onnxPath }),
+      });
+      document.getElementById('liveFeed').src = '/api/stream?t=' + Date.now();
+      pollMetrics();
+    }
+
+    async function uploadVideo(input) {
+      if (!input.files || !input.files[0]) return;
+      const fd = new FormData();
+      fd.append('file', input.files[0]);
+      const res = await fetch('/api/upload_video', { method: 'POST', body: fd });
+      const data = await res.json();
+      if (data.saved_path) {
+        document.getElementById('sourceInput').value = data.saved_path;
+      }
+      pollMetrics();
+    }
+
+    // Calibration Canvas Editor
+    let calImg = new Image();
+    let calPts = [[0.15, 0.4], [0.9, 0.35], [0.95, 0.78], [0.08, 0.83]];
+    let draggingIdx = -1;
+
+    function openCalibration() {
+      if (currentCalibration) {
+        calPts = currentCalibration.belt_quad.map(p => [...p]);
+        document.getElementById('calDir').value = currentCalibration.direction;
+        document.getElementById('calLen').value = currentCalibration.belt_length_cm;
+        document.getElementById('calWid').value = currentCalibration.belt_width_cm;
+        document.getElementById('calGate').value = Math.round(currentCalibration.counting_line_ratio * 100);
+      }
+      calImg = new Image();
+      calImg.onload = () => {
+        const c = document.getElementById('calCanvas');
+        c.width = calImg.naturalWidth || 960;
+        c.height = calImg.naturalHeight || 540;
+        drawCalCanvas();
+      };
+      calImg.src = '/api/snapshot?raw=true&t=' + Date.now();
+      document.getElementById('calModal').classList.add('open');
+    }
+
+    function closeCalibration() {
+      document.getElementById('calModal').classList.remove('open');
+    }
+
+    function drawCalCanvas() {
+      const c = document.getElementById('calCanvas');
+      const ctx = c.getContext('2d');
+      ctx.clearRect(0, 0, c.width, c.height);
+      if (calImg.complete) ctx.drawImage(calImg, 0, 0, c.width, c.height);
+
+      const px = calPts.map(p => [p[0] * c.width, p[1] * c.height]);
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      px.forEach((p, i) => i === 0 ? ctx.moveTo(p[0], p[1]) : ctx.lineTo(p[0], p[1]));
+      ctx.closePath();
+      ctx.stroke();
+
+      // Preview counting gate line across the belt ROI based on selected direction & ratio
+      const ratio = Math.min(0.9, Math.max(0.1, (parseFloat(document.getElementById('calGate').value) || 65) / 100.0));
+      const dir = document.getElementById('calDir').value;
+      let g1, g2;
+      if (dir === 'right_to_left') {
+        const r = 1 - ratio;
+        g1 = [px[0][0] + (px[1][0] - px[0][0]) * r, px[0][1] + (px[1][1] - px[0][1]) * r];
+        g2 = [px[3][0] + (px[2][0] - px[3][0]) * r, px[3][1] + (px[2][1] - px[3][1]) * r];
+      } else if (dir === 'top_to_bottom') {
+        g1 = [px[0][0] + (px[3][0] - px[0][0]) * ratio, px[0][1] + (px[3][1] - px[0][1]) * ratio];
+        g2 = [px[1][0] + (px[2][0] - px[1][0]) * ratio, px[1][1] + (px[2][1] - px[1][1]) * ratio];
+      } else if (dir === 'bottom_to_top') {
+        const r = 1 - ratio;
+        g1 = [px[0][0] + (px[3][0] - px[0][0]) * r, px[0][1] + (px[3][1] - px[0][1]) * r];
+        g2 = [px[1][0] + (px[2][0] - px[1][0]) * r, px[1][1] + (px[2][1] - px[1][1]) * r];
+      } else {
+        g1 = [px[0][0] + (px[1][0] - px[0][0]) * ratio, px[0][1] + (px[1][1] - px[0][1]) * ratio];
+        g2 = [px[3][0] + (px[2][0] - px[3][0]) * ratio, px[3][1] + (px[2][1] - px[3][1]) * ratio];
+      }
+      ctx.strokeStyle = '#f59e0b';
+      ctx.lineWidth = 3;
+      ctx.setLineDash([8, 5]);
+      ctx.beginPath(); ctx.moveTo(g1[0], g1[1]); ctx.lineTo(g2[0], g2[1]); ctx.stroke();
+      ctx.setLineDash([]);
+
+      px.forEach((p, idx) => {
+        ctx.fillStyle = idx < 2 ? '#22c55e' : '#f59e0b';
+        ctx.beginPath();
+        ctx.arc(p[0], p[1], 8, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#0f172a';
+        ctx.font = 'bold 11px sans-serif';
+        ctx.fillText(String(idx + 1), p[0] - 3, p[1] + 4);
+      });
+    }
+
+    const calCanvas = document.getElementById('calCanvas');
+    function canvasNormCoords(evt) {
+      const rect = calCanvas.getBoundingClientRect();
+      return [
+        Math.min(1, Math.max(0, (evt.clientX - rect.left) / rect.width)),
+        Math.min(1, Math.max(0, (evt.clientY - rect.top) / rect.height)),
+      ];
+    }
+    calCanvas.addEventListener('mousedown', (evt) => {
+      const [nx, ny] = canvasNormCoords(evt);
+      let best = -1, bestD = 0.04;
+      calPts.forEach((p, i) => {
+        const d = Math.hypot(p[0] - nx, p[1] - ny);
+        if (d < bestD) { bestD = d; best = i; }
+      });
+      draggingIdx = best;
+    });
+    calCanvas.addEventListener('mousemove', (evt) => {
+      if (draggingIdx < 0) return;
+      calPts[draggingIdx] = canvasNormCoords(evt);
+      drawCalCanvas();
+    });
+    window.addEventListener('mouseup', () => { draggingIdx = -1; });
+
+    async function saveCalibration() {
+      const payload = {
+        belt_quad: calPts,
+        normalized_coords: true,
+        direction: document.getElementById('calDir').value,
+        belt_length_cm: parseFloat(document.getElementById('calLen').value),
+        belt_width_cm: parseFloat(document.getElementById('calWid').value),
+        counting_line_ratio: parseFloat(document.getElementById('calGate').value) / 100.0,
+      };
+      await fetch('/api/calibration', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      closeCalibration();
+      pollMetrics();
+    }
+
+    setInterval(pollMetrics, 250);
+    pollMetrics();
+  </script>
+</body>
+</html>
