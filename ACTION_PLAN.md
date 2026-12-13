@@ -1,8 +1,8 @@
-# Short Plan of Action — Real-Time Conveyor Belt Counter
+# Action Plan — Real-Time Conveyor Belt Counter
 
-1. **Perspective Calibration (Homography):** Map 4 user-marked corners on the CCTV belt view to real-world dimensions (`belt_length_cm` x `belt_width_cm`) and warp the belt ROI into a uniform top-down strip (`480px` wide) so speeds and object sizes stay consistent from near-camera to far-camera.
-2. **Illumination & Shadow Resilience:** Apply per-frame CIELAB luminance gain normalization and MOG2 shadow filtering (`detectShadows=True`, keeping `255` foreground only) plus an anti-flash guard so factory lighting changes do not trigger false detections.
-3. **Foreground Detection & Touching-Item Separation:** Run MOG2 in the rectified belt view (or an optional lightweight ONNX nano model via CPU ONNX Runtime), then split oversized/pinched blobs via seam-attenuated Distance Transform + Watershed.
-4. **Independent Belt Speed Estimation:** Mask out all detected and tracked object bounding boxes, normalize local belt texture against lighting shifts, and track bare belt keypoints with Pyramidal Lucas-Kanade optical flow (with Hanning-windowed Phase Correlation fallback and zero-deadband snapping). Freeze background updates whenever the belt stops.
-5. **World-Space Kalman Tracking & Counting:** Track each item `[X, Y, Vx, Vy]` in centimeters via Kalman Filter + Hungarian assignment (`scipy.optimize.linear_sum_assignment`), count once upon crossing the calibrated gate after stable travel, and flag stalled/jammed items when object speed stays far below belt speed.
-6. **Edge Product Layer:** Serve live MJPEG stream, interactive 4-corner calibration UI, rolling speed telemetry charts, alerts, and SQLite/CSV shift logs via FastAPI.
+1. **Perspective Calibration & 3D Box Grounding:** Map 4 camera corners to real-world centimeters via homography (`rectified` 480px strip for flat belts, `camera_roi` with `bottom_contact` base-band anchoring to cut tall-box parallax).
+2. **Illumination & Shadow Resilience:** Apply CIELAB luminance gain stabilization and MOG2 shadow rejection plus anti-flash guards so lighting shifts do not trigger false detections.
+3. **Foreground Detection, Merging Prevention & ONNX Option:** Run selective-update background modeling (`lr=0.0` foreground eval), Sobel + `2.2x` Black-Hat crease watershed reinforced with active tracker `guide_points`, and optional CPU ONNX Runtime inference (`--mode onnx`).
+4. **Independent Belt Speed, Edge-Strip Fallback & Reverse Motion:** Track bare-belt texture with illumination-normalized Lucas-Kanade optical flow + phase correlation + upper/lower belt edge-strip fallback (`allow_reverse` supported), freezing background adaptation during belt stops.
+5. **World-Space Kalman Tracking & Jam Alerts:** Track `[X, Y, Vx, Vy]` in centimeters via Kalman Filter + Hungarian matching, count once across the calibrated gate, and flag `ITEM_JAMMED` when items stall against a moving belt.
+6. **Edge Deployment Stack:** Serve FastAPI MJPEG UI, 4-point calibration editor, `X-API-Key` route auth, RTSP exponential-backoff reconnect, SQLite/CSV shift export, and multi-line `docker-compose.yml`.

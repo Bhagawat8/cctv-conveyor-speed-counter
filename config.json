@@ -30,7 +30,8 @@
     "belt_width_cm": 60.0,
     "counting_line_ratio": 0.65,
     "rectified_width_px": 480,
-    "anchor_y_ratio": 0.72
+    "anchor_y_ratio": 0.72,
+    "anchor_mode": "bottom_contact"
   },
   "detector": {
     "mode": "classical",
@@ -62,7 +63,10 @@
     "object_dilation_px": 12,
     "min_features": 12,
     "max_features": 140,
-    "use_phase_correlation_fallback": true
+    "use_phase_correlation_fallback": true,
+    "allow_reverse": false,
+    "edge_strip_fallback": true,
+    "edge_strip_ratio": 0.14
   },
   "tracker": {
     "max_disappeared_frames": 12,

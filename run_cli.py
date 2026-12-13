@@ -13,9 +13,9 @@ TASK1_ROOT = Path(__file__).resolve().parent
 if str(TASK1_ROOT) not in sys.path:
     sys.path.insert(0, str(TASK1_ROOT))
 
-from src.config import ConveyorMonitorConfig, load_config
-from src.pipeline import GuardexConveyorMonitor
-from src.synthetic_cctv import generate_cctv_conveyor_video
+from src.config import ConveyorMonitorConfig, load_config  # noqa: E402
+from src.pipeline import GuardexConveyorMonitor  # noqa: E402
+from src.synthetic_cctv import generate_cctv_conveyor_video  # noqa: E402
 
 
 def resolve_task_path(raw: str) -> Path:

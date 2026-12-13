@@ -64,6 +64,7 @@ class BeltGeometry:
     counting_line_x_cm: float
     counting_line_img: tuple[tuple[int, int], tuple[int, int]]
     anchor_y_ratio: float
+    anchor_mode: str = "bottom_contact"
 
     def img_to_world(self, points: np.ndarray) -> np.ndarray:
         """Transform Nx2 image pixel points to Nx2 world (X_cm, Y_cm) on the belt plane."""
@@ -104,6 +105,40 @@ class BeltGeometry:
         x1, y1, x2, y2 = bbox_xyxy
         ax = 0.5 * (x1 + x2)
         ay = y1 + self.anchor_y_ratio * (y2 - y1)
+        world_pt = self.img_to_world(np.array([[ax, ay]], dtype=np.float32))[0]
+        return float(world_pt[0]), float(world_pt[1])
+
+    def mask_to_belt_anchor_world(
+        self,
+        comp_mask_local: np.ndarray,
+        roi_origin_x: float,
+        roi_origin_y: float,
+        inv_scale: float,
+        fallback_bbox_img: tuple[float, float, float, float],
+    ) -> tuple[float, float]:
+        """Project bottom-contact silhouette band of a 3D item mask to Z=0 belt plane to reduce height parallax."""
+        if self.anchor_mode != "bottom_contact":
+            return self.box_to_belt_anchor_world(fallback_bbox_img)
+
+        ys, xs = np.nonzero(comp_mask_local)
+        if len(xs) < 12:
+            return self.box_to_belt_anchor_world(fallback_bbox_img)
+
+        y_min = float(ys.min())
+        y_max = float(ys.max())
+        span = y_max - y_min
+        if span < 4.0:
+            return self.box_to_belt_anchor_world(fallback_bbox_img)
+
+        # Lower 20% band traces where tall boxes/bottles physically contact the conveyor plane
+        bottom_band = ys >= (y_min + 0.80 * span)
+        bx = float(np.median(xs[bottom_band])) if np.any(bottom_band) else float(np.mean(xs))
+        by = float(np.percentile(ys[bottom_band], 85)) if np.any(bottom_band) else (y_min + self.anchor_y_ratio * span)
+        # Mild blend with fallback bottom-ratio keeps jagged shadow corners stable
+        fx = 0.5 * (fallback_bbox_img[0] + fallback_bbox_img[2])
+        fy = fallback_bbox_img[1] + self.anchor_y_ratio * (fallback_bbox_img[3] - fallback_bbox_img[1])
+        ax = 0.72 * (roi_origin_x + bx * inv_scale) + 0.28 * fx
+        ay = 0.72 * (roi_origin_y + by * inv_scale) + 0.28 * fy
         world_pt = self.img_to_world(np.array([[ax, ay]], dtype=np.float32))[0]
         return float(world_pt[0]), float(world_pt[1])
 
@@ -200,4 +235,5 @@ def build_belt_geometry(
         counting_line_x_cm=counting_x_cm,
         counting_line_img=(p1, p2),
         anchor_y_ratio=cfg.anchor_y_ratio,
+        anchor_mode=cfg.anchor_mode,
     )

@@ -1,21 +1,47 @@
 # Guardex Edge — Real-Time Conveyor Belt Counter & Speed Monitor (Task 1)
 
-Industry-grade, CPU-first edge analytics built for existing factory CCTV cameras (`RTSP` / `USB` / `Video`). Delivers all three live operational numbers for a plant manager without requiring cloud inference or expensive GPU servers.
+Industry-grade, CPU-first edge analytics built for existing fixed factory CCTV cameras (`RTSP` / `USB` / `Video`). Delivers all three live operational numbers in real time without GPU servers or cloud round-trips.
 
 > **Standalone GitHub Ready:** Every runtime file, test, config, sample asset, and doc required for Task 1 lives inside this folder.
+
+## Architecture at a Glance
+
+```mermaid
+flowchart LR
+    Cam["Fixed CCTV / RTSP / MP4"] --> Cal["4-Point Homography + Belt Warp"]
+    Cal --> Det["Selective-BG Watershed OR ONNX"]
+    Cal --> Flow["Bare-Belt LK Flow + Phase Corr"]
+    Det -->|Item Masks| Flow
+    Flow -->|Stop Freeze| Det
+    Det --> Trk["World-cm Kalman + Hungarian"]
+    Flow --> Trk
+    Trk --> UI["Live Dashboard + Alerts + SQLite/CSV"]
+```
+
+## Project Specialties (Why This Solution Stands Out)
+
+| Factory Challenge | How Guardex Edge Solves It | Engineering Advantage |
+|---|---|---|
+| **3 Live Operational Numbers** | Separate belt surface estimator (`belt_speed.py`, incl. `edge_strip_fallback` & optional `allow_reverse`) + per-item Kalman velocity (`tracker.py`) + single-cross gate | Belt speed reads `0.0 cm/s` at rest, falls back to belt edges under full load, and tracks reverse jogs |
+| **Off-Angle CCTV & Tall Cartons** | 4-corner planar homography (`rectified` 480px strip + `camera_roi` un-stretched 3D box mode with `bottom_contact` anchoring) | Accurate metric `cm/s` speed anywhere on the belt; projects tall 3D boxes from their physical base band |
+| **Belt Slowdown, Stops & Jams** | Selective per-pixel background engine (`lr=0.0` eval + unprotected bare-belt update) + `ITEM_JAMMED` alert | Stationary boxes never fade into background even across prolonged 60+ frame halts or jams |
+| **Flush-Touching & Merging Packs** | Downscaled Sobel + `2.2x` Black-Hat crease watershed reinforced by active track `guide_points` | Prevents two separately tracked items from merging mid-belt (`< 2ms` watershed step) |
+| **Changing Light & RTSP Drops** | CIELAB luminance gain stabilization + MOG2 shadow mask + exponential-backoff RTSP watchdog | Resists lighting shifts; auto-reconnects dropped streams; `X-API-Key` protects control APIs |
+| **CPU-First + Optional AI Upgrade** | Runs classical mode natively at edge FPS; pluggable `--mode onnx` adapter via CPU ONNX Runtime | Zero GPU dependency today with an instant path to custom product-specific ONNX nano models |
 
 ## Live Numbers Measured
 1. **Objects Passed (`total_count` & `items/min`)** — Directional counting gate with world-space track deduplication.
 2. **Speed of Each Object (`cm/s` & `m/s`)** — Per-object Kalman velocity in calibrated conveyor belt coordinates.
-3. **Speed of the Belt Surface (`cm/s` & `m/s`)** — Measured directly on bare belt texture (independent of items) via CLAHE + illumination-normalized Lucas-Kanade optical flow + phase-correlation fallback.
+3. **Speed of the Belt Surface (`cm/s` & `m/s`)** — Measured directly on bare belt texture (independent of items) via local illumination division, CLAHE, Pyramidal Lucas-Kanade optical flow, and Hanning-windowed phase-correlation fallback.
 
 ## Key Factory Edge Cases Handled
 * **Off-Angle CCTV & Tall 3D Boxes:** 4-corner planar homography ([src/calibration.py](src/calibration.py)) maps pixels to real-world centimeters. Supports both top-down `rectified` (`480px` belt strip) mode and downscaled `camera_roi` detection mode ([src/detector.py](src/detector.py)) so tall 3D cartons viewed from shallow angles keep crisp vertical side-edges and un-warped seams.
-* **Touching & Flush Boxes:** Downscaled Euclidean distance transform attenuated by multi-channel Sobel color gradients and dark-crease `Black-Hat` morphology (`2.4x` weighting) with valley-depth watershed ([src/detector.py](src/detector.py)) splits touching items cleanly. Supports optional real `onnxruntime` nano edge detectors (`--mode onnx`, with configurable `onnx_class_names`).
+* **Touching & Flush Boxes:** Downscaled Euclidean distance transform attenuated by Sobel gradient and dark-crease `Black-Hat` morphology (`2.2x` weighting) with valley-depth watershed ([src/detector.py](src/detector.py)) splits touching items cleanly. Supports optional real `onnxruntime` nano edge detectors (`--mode onnx`, with configurable `onnx_class_names`).
 * **Slowdowns, Stops & Prolonged Jams:** Selective per-pixel background protection evaluates MOG2 with `learningRate = 0.0` so foreground items never fade into the background during slowdowns or jams, updating bare-belt pixels only when active tracks are excluded and belt flow is moving.
 * **Changing Light & Shadows:** CIELAB luminance gain normalization, MOG2 shadow suppression, high-pass optical flow illumination normalization, and an anti-flash guard prevent ambient lighting shifts from creating false counts.
 * **Jam / Slippage Detection:** Flags `ITEM_JAMMED` when the belt runs (`>= 6 cm/s`) while an item remains stalled (`< 30%` of belt speed).
 * **RTSP Resilience & Auth Guard:** Automatic exponential-backoff reconnect (`0.5s`–`5s`) with telemetry alerts plus optional `X-API-Key` header protection via the `GUARDEX_API_KEY` environment variable ([run_server.py](run_server.py)).
+* **Operational Scope Note:** Assumes a stationary CCTV mount above the belt, forward belt travel, and at least ~`25%` visible micro-textured belt surface between objects (smooth mirror-polished belts or heavy overhead tall-box parallax require physical ruler/tachometer calibration tuning).
 
 ## Repository Contents
 ```text
@@ -25,6 +51,7 @@ task1_conveyor_counter/
 ├── requirements.txt                            # Standalone Task 1 Python dependencies
 ├── run_cli.py                                  # Headless / OpenCV HUD / video & CSV exporter
 ├── run_server.py                               # FastAPI server + Guardex live web dashboard
+├── benchmark.py                                # Quantitative FPS, speed MAE & count accuracy benchmark
 ├── src/
 │   ├── __init__.py
 │   ├── belt_speed.py                           # Bare-belt optical flow & phase correlation estimator
@@ -36,7 +63,8 @@ task1_conveyor_counter/
 │   ├── telemetry.py                            # SQLite event store, alerts & CSV exporter
 │   └── tracker.py                              # World-space Kalman + Hungarian tracker & counting gate
 ├── web/index.html                              # Live Dashboard (MJPEG stream, 4-point calibration UI, chart, detectSpace toggle)
-├── tests/test_conveyor_pipeline.py             # Standalone pytest suite (6 tests)
+├── tests/test_conveyor_pipeline.py             # Standalone pytest suite (9 tests)
+├── docker-compose.yml                          # Multi-line / dual-camera edge deployment template
 ├── sample_data/
 │   ├── 8686-213189350.mp4                      # Real factory case-taper roller conveyor clip
 │   ├── real_box_roller_config.json             # Tuned camera_roi preset for 8686-213189350.mp4
@@ -101,8 +129,15 @@ python run_cli.py --mode onnx --onnx-model path/to/model.onnx
 Run standalone inside `task1_conveyor_counter/`:
 ```bash
 pytest -v
+python benchmark.py
 ```
-Tests verify perspective homography roundtrip, the full 22s off-angle CCTV benchmark (`10/10` objects across touching pairs, belt stop/restart, and lighting shifts), 60+ frame jammed-item background retention (`ITEM_JAMMED`), real `onnxruntime.InferenceSession` box decoding and class mapping, `X-API-Key` security + RTSP reconnect watchdog, and FastAPI endpoints.
+Tests verify **9 / 9** scenarios (`103.85s`): perspective homography roundtrip, full 22s off-angle CCTV benchmark (`10/10` = `100.0%` counts, `0.61 cm/s` belt MAE, `2.98 cm/s` object speed MAE at `23.5 avg CPU FPS` in `benchmark.py`), 60+ frame jammed-item retention (`ITEM_JAMMED`), real `onnxruntime.InferenceSession` box decoding and class naming, `X-API-Key` security + RTSP reconnect watchdog, bi-directional reverse belt + edge-strip flow fallback, track-guided merge splitting + `bottom_contact` tall-box anchoring, `ROLLER ACTIVE` state on stationary-weave roller conveyors, and FastAPI endpoints.
+
+### Multi-Camera / Container Deployment (`docker-compose.yml`)
+Launch two pre-configured conveyor lines side by side using `GUARDEX_CONFIG`:
+```bash
+docker compose up --build
+```
 
 ## Recording Your Own Physical Conveyor Test Video
 1. **Moving Surface:** Use a treadmill, pulled fabric/paper sheet with faint texture marks, or real conveyor belt.

@@ -38,6 +38,9 @@ class BeltSpeedEstimator:
         self._ema_speed: float = 0.0
         self._zero_streak: int = 0
         self._border_mask = self._build_border_mask(geometry.rect_height_px, geometry.rect_width_px)
+        self._edge_strip_mask = self._build_edge_strip_mask(
+            geometry.rect_height_px, geometry.rect_width_px, config.edge_strip_ratio
+        )
         self._hanning: np.ndarray | None = None
         self._clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
 
@@ -49,6 +52,56 @@ class BeltSpeedEstimator:
         else:
             mask[:, :] = 255
         return mask
+
+    @staticmethod
+    def _build_edge_strip_mask(h: int, w: int, strip_ratio: float) -> np.ndarray:
+        """Top and bottom conveyor rail/edge strips for roller or side-texture fallback flow."""
+        mask = np.zeros((h, w), dtype=np.uint8)
+        strip_h = max(6, int(round(h * strip_ratio)))
+        margin_x = 8 if w > 20 else 0
+        mask[2 : min(h, strip_h + 2), margin_x : w - margin_x] = 255
+        mask[max(0, h - strip_h - 2) : max(0, h - 2), margin_x : w - margin_x] = 255
+        return mask
+
+    def _estimate_edge_strip_flow(
+        self,
+        prev_norm: np.ndarray,
+        curr_norm: np.ndarray,
+        bare_mask: np.ndarray,
+    ) -> tuple[float | None, float]:
+        """Track side-belt or roller strips when dense cargo or smooth central belt starves interior flow."""
+        strip_bare = cv2.bitwise_and(bare_mask, self._edge_strip_mask)
+        if int(np.count_nonzero(strip_bare)) < 80:
+            strip_bare = self._edge_strip_mask
+        pts0 = self._detect_features(prev_norm, strip_bare, max(40, self.config.max_features // 2))
+        if len(pts0) >= 6:
+            pts1, st, _err = cv2.calcOpticalFlowPyrLK(
+                prev_norm,
+                curr_norm,
+                pts0,
+                None,
+                winSize=(17, 17),
+                maxLevel=3,
+                criteria=(cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_COUNT, 20, 0.03),
+            )
+            if pts1 is not None and st is not None:
+                good = st.reshape(-1) == 1
+                p0 = pts0.reshape(-1, 2)[good]
+                p1 = pts1.reshape(-1, 2)[good]
+                h, w = curr_norm.shape
+                kept = [
+                    pt1[0] - pt0[0]
+                    for pt0, pt1 in zip(p0, p1)
+                    if 0 <= pt1[0] < w and 0 <= pt1[1] < h and abs(pt1[1] - pt0[1]) <= max(3.0, abs(pt1[0] - pt0[0]) * 0.45 + 1.5)
+                ]
+                if len(kept) >= max(4, self.config.min_features // 3):
+                    dxs = np.asarray(kept, dtype=np.float32)
+                    med = float(np.median(dxs))
+                    mad = float(np.median(np.abs(dxs - med)))
+                    inliers = dxs[np.abs(dxs - med) <= max(1.5, 2.5 * mad)]
+                    if len(inliers) >= 4:
+                        return float(np.median(inliers)), float(min(0.85, len(inliers) / 24.0))
+        return None, 0.0
 
     def _normalize_texture(self, gray: np.ndarray) -> np.ndarray:
         """Divide by smooth local illumination and enhance faint belt weave via CLAHE."""
@@ -201,6 +254,13 @@ class BeltSpeedEstimator:
                 confidence = pc_conf
                 method = "phase_corr"
 
+        if dx_px is None and self.config.edge_strip_fallback:
+            es_dx, es_conf = self._estimate_edge_strip_flow(self._prev_norm, curr_norm, bare_mask)
+            if es_dx is not None:
+                dx_px = es_dx
+                confidence = es_conf
+                method = "edge_strip"
+
         # Refresh keypoints for the next frame across bare belt regions
         refresh_mask = bare_mask.copy()
         for pt in valid_curr_pts:
@@ -239,18 +299,27 @@ class BeltSpeedEstimator:
         if self._zero_streak >= 3 and abs(self._ema_speed) < self.config.deadband_cm_s * 1.5:
             self._ema_speed = 0.0
 
-        belt_speed = max(0.0, float(self._ema_speed))
-        if belt_speed < self.config.deadband_cm_s:
-            belt_speed = 0.0
+        if self.config.allow_reverse:
+            belt_speed = float(self._ema_speed)
+            if abs(belt_speed) < self.config.deadband_cm_s:
+                belt_speed = 0.0
+            raw_out = float(raw_signed)
+            stopped = abs(belt_speed) <= 0.0
+        else:
+            belt_speed = max(0.0, float(self._ema_speed))
+            if belt_speed < self.config.deadband_cm_s:
+                belt_speed = 0.0
+            raw_out = max(0.0, float(raw_signed))
+            stopped = belt_speed <= 0.0
 
         return BeltSpeedEstimate(
             speed_cm_s=belt_speed,
-            raw_speed_cm_s=max(0.0, float(raw_signed)),
+            raw_speed_cm_s=raw_out,
             signed_speed_cm_s=float(self._ema_speed),
             confidence=float(confidence),
             bare_belt_ratio=bare_ratio,
             tracked_features=int(len(valid_curr_pts)),
             method=method,
-            is_stopped=(belt_speed <= 0.0),
+            is_stopped=stopped,
             feature_points_rect=valid_curr_pts,
         )

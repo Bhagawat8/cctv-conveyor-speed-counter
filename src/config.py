@@ -23,6 +23,7 @@ class BeltCalibrationConfig(BaseModel):
     counting_line_ratio: float = Field(default=0.65, ge=0.1, le=0.9)
     rectified_width_px: int = Field(default=480, ge=160, le=1280)
     anchor_y_ratio: float = Field(default=0.72, ge=0.1, le=1.0)
+    anchor_mode: Literal["bottom_contact", "fixed_ratio"] = "bottom_contact"
 
     @field_validator("belt_quad")
     @classmethod
@@ -69,6 +70,9 @@ class BeltSpeedConfig(BaseModel):
     min_features: int = Field(default=12, ge=4, le=300)
     max_features: int = Field(default=140, ge=20, le=500)
     use_phase_correlation_fallback: bool = True
+    allow_reverse: bool = False
+    edge_strip_fallback: bool = True
+    edge_strip_ratio: float = Field(default=0.14, ge=0.05, le=0.30)
 
 
 class TrackerConfig(BaseModel):

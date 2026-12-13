@@ -11,9 +11,9 @@ import numpy as np
 from .belt_speed import BeltSpeedEstimate, BeltSpeedEstimator
 from .calibration import BeltGeometry, build_belt_geometry
 from .config import ConveyorMonitorConfig
-from .detector import ConveyorObjectDetector, Detection
+from .detector import ConveyorObjectDetector
 from .telemetry import TelemetryStore
-from .tracker import ConveyorTracker, TrackedObject, TrackerStepResult
+from .tracker import ConveyorTracker, TrackerStepResult
 
 
 @dataclass
@@ -114,7 +114,7 @@ class GuardexConveyorMonitor:
         rect_bgr = self.geometry.warp_to_rectified(proc)
 
         # 1. Detect foreground objects (freeze BG on slow/stop AND protect active tracked boxes)
-        freeze_bg = self._prev_belt_speed_cm_s < self.config.detector.slow_freeze_speed_cm_s
+        freeze_bg = abs(self._prev_belt_speed_cm_s) < self.config.detector.slow_freeze_speed_cm_s
         detections, rect_fg_mask = self.detector.detect(
             proc,
             rect_bgr,
@@ -156,12 +156,15 @@ class GuardexConveyorMonitor:
                 )
             self.telemetry.update_belt_state(belt_est.is_stopped, len(trk_res.active_tracks) > 0, ts=now_ts)
 
-        # Determine industrial line state
+        # Determine industrial line state (differentiate halted belts vs active un-woven roller conveyors)
+        moving_tracks = [t for t in trk_res.active_tracks if t.hits >= 3 and t.speed_cm_s >= 8.0]
         if any(t.status == "JAMMED" for t in trk_res.active_tracks):
             line_status = "JAM ALERT"
         elif belt_est.is_stopped:
-            line_status = "STOPPED"
-        elif belt_est.speed_cm_s < 12.0:
+            line_status = "ROLLER ACTIVE" if moving_tracks else "STOPPED"
+        elif belt_est.speed_cm_s < -self.config.belt_speed.deadband_cm_s:
+            line_status = "REVERSE"
+        elif abs(belt_est.speed_cm_s) < 12.0:
             line_status = "SLOW"
         elif len(trk_res.active_tracks) == 0:
             line_status = "IDLE (EMPTY)"

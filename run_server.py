@@ -413,14 +413,14 @@ def create_app(config_path: Path | None = None) -> FastAPI:
     return app
 
 
-app = create_app()
+app = create_app(Path(os.getenv("GUARDEX_CONFIG", str(TASK1_ROOT / "config.json"))))
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Guardex Conveyor Monitor Web Dashboard (Task 1)")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8001)
-    parser.add_argument("--config", default=str(TASK1_ROOT / "config.json"))
+    parser.add_argument("--config", default=os.getenv("GUARDEX_CONFIG", str(TASK1_ROOT / "config.json")))
     args = parser.parse_args()
     runtime_app = create_app(Path(args.config))
     uvicorn.run(runtime_app, host=args.host, port=args.port)

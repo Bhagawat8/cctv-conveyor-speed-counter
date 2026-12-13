@@ -1,0 +1,24 @@
+services:
+  line-a:
+    build: .
+    ports:
+      - "8001:8001"
+    environment:
+      - GUARDEX_CONFIG=/app/config.json
+      # - GUARDEX_API_KEY=change-me-on-plant-lan
+    volumes:
+      - ./outputs:/app/outputs
+      - ./sample_data:/app/sample_data
+    restart: unless-stopped
+
+  line-b-roller:
+    build: .
+    ports:
+      - "8011:8001"
+    environment:
+      - GUARDEX_CONFIG=/app/sample_data/real_box_roller_config.json
+      # - GUARDEX_API_KEY=change-me-on-plant-lan
+    volumes:
+      - ./outputs:/app/outputs
+      - ./sample_data:/app/sample_data
+    restart: unless-stopped

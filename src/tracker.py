@@ -136,8 +136,8 @@ class ConveyorTracker:
         S = H @ trk._cov @ H.T + R
         K = trk._cov @ H.T @ np.linalg.inv(S)
         trk._state = trk._state + (K @ y)
-        I = np.eye(4, dtype=np.float32)
-        trk._cov = (I - (K @ H)) @ trk._cov
+        eye4 = np.eye(4, dtype=np.float32)
+        trk._cov = (eye4 - (K @ H)) @ trk._cov
 
     @staticmethod
     def _rect_iou(b1: tuple[float, float, float, float] | None, b2: tuple[float, float, float, float] | None) -> float:
@@ -206,7 +206,7 @@ class ConveyorTracker:
             trk._prev_x_cm = trk.x_cm
             pred_positions[tid] = self._kalman_predict(trk, dt)
 
-        max_dist = self.config.max_match_distance_cm + max(0.0, belt_speed_cm_s * dt * 1.5)
+        max_dist = self.config.max_match_distance_cm + abs(belt_speed_cm_s) * dt * 1.5
         confirmed_ids = [tid for tid, t in self._tracks.items() if t.hits >= 2 and t.disappeared == 0]
         other_ids = [tid for tid in self._tracks.keys() if tid not in confirmed_ids]
 
@@ -234,8 +234,8 @@ class ConveyorTracker:
             trk.vx_cm_s = float(trk._state[2, 0])
             trk.vy_cm_s = float(trk._state[3, 0])
 
-            inst_speed = math.hypot(max(0.0, trk.vx_cm_s), trk.vy_cm_s)
-            if belt_speed_cm_s <= 0.5 and abs(trk.x_cm - trk._prev_x_cm) / dt < self.config.stationary_deadband_cm_s:
+            inst_speed = math.hypot(trk.vx_cm_s, trk.vy_cm_s)
+            if abs(belt_speed_cm_s) <= 0.5 and abs(trk.x_cm - trk._prev_x_cm) / dt < self.config.stationary_deadband_cm_s:
                 trk._state[2, 0] *= 0.4
                 trk._state[3, 0] *= 0.4
                 inst_speed = 0.0
@@ -274,9 +274,10 @@ class ConveyorTracker:
                 newly_counted.append(trk)
 
             # Jam / slippage detection: belt moves briskly while object stalls
+            belt_mag = abs(belt_speed_cm_s)
             if (
-                belt_speed_cm_s >= self.config.jam_belt_min_speed_cm_s
-                and trk.speed_cm_s < belt_speed_cm_s * self.config.jam_speed_ratio_threshold
+                belt_mag >= self.config.jam_belt_min_speed_cm_s
+                and trk.speed_cm_s < belt_mag * self.config.jam_speed_ratio_threshold
                 and trk.hits >= self.config.min_hits_to_count
             ):
                 trk._low_speed_s += dt
@@ -291,7 +292,7 @@ class ConveyorTracker:
                 trk._low_speed_s = max(0.0, trk._low_speed_s - dt * 2.0)
                 if trk.speed_cm_s <= 0.0:
                     trk.status = "STOPPED"
-                elif belt_speed_cm_s > 4.0 and trk.speed_cm_s < belt_speed_cm_s * 0.65:
+                elif belt_mag > 4.0 and trk.speed_cm_s < belt_mag * 0.65:
                     trk.status = "SLOW"
                 else:
                     trk.status = "MOVING"

@@ -34,6 +34,7 @@ def split_touching_component(
     px_area_cm2: float,
     min_peak_dist_cm: float,
     min_child_cm2: float,
+    guide_points_local: list[tuple[float, float]] | None = None,
 ) -> list[np.ndarray]:
     """Split touching objects using fast downscaled seam-attenuated distance transform + watershed."""
     h, w = comp_mask.shape
@@ -112,6 +113,18 @@ def split_touching_component(
         ):
             filtered_peaks.append(cand_pt)
 
+    if len(filtered_peaks) < 2 and guide_points_local and len(guide_points_local) >= 2:
+        guided: list[tuple[float, float]] = []
+        for gx_raw, gy_raw in guide_points_local:
+            gx_s = min(float(sw - 1), max(0.0, gx_raw * ws))
+            gy_s = min(float(sh - 1), max(0.0, gy_raw * ws))
+            if m_small[int(round(gy_s)), int(round(gx_s))] == 0:
+                continue
+            if all(((gx_s - px) ** 2 + (gy_s - py) ** 2) >= (min_peak_dist_px * 0.65) ** 2 for px, py in guided):
+                guided.append((gx_s, gy_s))
+        if len(guided) >= 2:
+            filtered_peaks = guided
+
     if len(filtered_peaks) < 2:
         return [comp_mask]
 
@@ -139,6 +152,25 @@ def split_touching_component(
             sub_masks.append(sub)
 
     return sub_masks if len(sub_masks) >= 2 else [comp_mask]
+
+
+def _collect_guide_points(
+    protected_boxes: list[tuple[float, float, float, float]] | None,
+    x0: int,
+    y0: int,
+    x1: int,
+    y1: int,
+) -> list[tuple[float, float]]:
+    """Return active track centers that fall inside the local crop box for merge-prevention watershed."""
+    if not protected_boxes:
+        return []
+    pts: list[tuple[float, float]] = []
+    for bx1, by1, bx2, by2 in protected_boxes:
+        cx = 0.5 * (bx1 + bx2)
+        cy = 0.5 * (by1 + by2)
+        if x0 <= cx <= x1 and y0 <= cy <= y1:
+            pts.append((float(cx - x0), float(cy - y0)))
+    return pts
 
 
 class _SelectiveBgEngine:
@@ -330,8 +362,10 @@ class _ClassicalRectifiedDetector:
 
             aspect = max(w / max(1.0, float(h)), h / max(1.0, float(w)))
             ref_area = self._adaptive_single_area_cm2
+            guide_pts = _collect_guide_points(protected_rect_boxes, x0, y0, x1, y1)
             should_split = self.config.split_touching_objects and (
-                area_cm2 > ref_area * self.config.watershed_area_trigger_ratio
+                len(guide_pts) >= 2
+                or area_cm2 > ref_area * self.config.watershed_area_trigger_ratio
                 or (area_cm2 > ref_area * 1.15 and (solidity < 0.82 or aspect > 1.72))
             )
 
@@ -348,6 +382,7 @@ class _ClassicalRectifiedDetector:
                     px_area_cm2=px_area_cm2,
                     min_peak_dist_cm=self.config.watershed_min_peak_dist_cm,
                     min_child_cm2=min_child,
+                    guide_points_local=guide_pts,
                 )
                 if should_split
                 else [comp_mask]
@@ -477,8 +512,10 @@ class _CameraRoiClassicalDetector:
             comp_bgr = norm_crop[y0:y1, x0:x1]
 
             aspect = max(w / max(1.0, float(h)), h / max(1.0, float(w)))
+            guide_pts = _collect_guide_points(local_protect, x0, y0, x1, y1)
             should_split = self.config.split_touching_objects and (
-                area_approx_cm2 > self.config.typical_single_area_cm2 * self.config.watershed_area_trigger_ratio
+                len(guide_pts) >= 2
+                or area_approx_cm2 > self.config.typical_single_area_cm2 * self.config.watershed_area_trigger_ratio
                 or (area_approx_cm2 > self.config.typical_single_area_cm2 * 1.15 and aspect > 1.75)
             )
             sub_masks = (
@@ -489,6 +526,7 @@ class _CameraRoiClassicalDetector:
                     px_area_cm2=px_area_cm2,
                     min_peak_dist_cm=self.config.watershed_min_peak_dist_cm,
                     min_child_cm2=self.config.min_object_area_cm2,
+                    guide_points_local=guide_pts,
                 )
                 if should_split
                 else [comp_mask]
@@ -503,7 +541,13 @@ class _CameraRoiClassicalDetector:
                 bx2 = float(self.crop_x1 + (x0 + int(xs.max()) + 1) * inv_scale)
                 by2 = float(self.crop_y1 + (y0 + int(ys.max()) + 1) * inv_scale)
 
-                world_x, world_y = self.geometry.box_to_belt_anchor_world((bx1, by1, bx2, by2))
+                world_x, world_y = self.geometry.mask_to_belt_anchor_world(
+                    sm,
+                    roi_origin_x=float(self.crop_x1 + x0 * inv_scale),
+                    roi_origin_y=float(self.crop_y1 + y0 * inv_scale),
+                    inv_scale=inv_scale,
+                    fallback_bbox_img=(bx1, by1, bx2, by2),
+                )
                 if not (
                     -15.0 <= world_x <= self.geometry.belt_length_cm + 15.0
                     and -12.0 <= world_y <= self.geometry.belt_width_cm + 12.0
