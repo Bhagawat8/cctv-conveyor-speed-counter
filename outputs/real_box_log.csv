@@ -1,4 +1,2 @@
 id,line_name,track_id,timestamp_iso,speed_cm_s,belt_speed_cm_s,area_cm2,class_name,dwell_s
-12,Case Taper Roller Line (Real Video),12,2026-12-13T11:26:16+00:00,3.16,0.0,2137.93,item,0.07
-11,Case Taper Roller Line (Real Video),7,2026-12-13T11:26:15+00:00,70.08,0.0,5583.85,item,0.83
-10,Case Taper Roller Line (Real Video),5,2026-12-13T11:26:12+00:00,29.52,0.0,10385.29,item,0.3
+16,Case Taper Roller Line (Real Video),1,2026-12-13T17:04:31+00:00,12.06,0.0,6466.48,item,3.3
