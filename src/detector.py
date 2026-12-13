@@ -7,10 +7,14 @@ from pathlib import Path
 
 import cv2
 import numpy as np
-from scipy.ndimage import maximum_filter
 
 from .calibration import BeltGeometry
 from .config import DetectorConfig
+
+try:
+    cv2.ocl.setUseOpenCL(False)
+except Exception:
+    pass
 
 
 @dataclass
@@ -66,8 +70,8 @@ def split_touching_component(
     grad = cv2.magnitude(gx, gy)
 
     bh_k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9))
-    blackhat = cv2.morphologyEx(blur, cv2.MORPH_BLACKHAT, bh_k).astype(np.float32) * 2.2
-    seam_strength = grad + blackhat
+    blackhat_raw = cv2.morphologyEx(blur, cv2.MORPH_BLACKHAT, bh_k).astype(np.float32)
+    seam_strength = 0.70 * grad + 2.4 * blackhat_raw
 
     eroded = cv2.erode(m_small, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5)))
     if np.any(eroded > 0):
@@ -81,10 +85,13 @@ def split_touching_component(
     else:
         dist_seamed = dist
 
+    raw_dist_smooth = cv2.GaussianBlur(dist, (5, 5), 1.0)
+    bh_smooth = cv2.GaussianBlur(blackhat_raw, (5, 5), 0.8)
     dist_smooth = cv2.GaussianBlur(dist_seamed, (5, 5), 1.0)
     min_peak_dist_px = max(6, int(round(min_peak_dist_cm * px_per_cm * ws)))
     footprint_size = max(5, min_peak_dist_px | 1)
-    local_max = (dist_smooth == maximum_filter(dist_smooth, size=footprint_size)) & (
+    dilated_dist = cv2.dilate(dist_smooth, np.ones((footprint_size, footprint_size), np.uint8))
+    local_max = (dist_smooth == dilated_dist) & (
         dist_smooth >= max(2.0, 0.40 * float(dist_smooth.max()))
     )
 
@@ -97,7 +104,14 @@ def split_touching_component(
         ys = np.clip(np.round(np.linspace(p_a[1], p_b[1], n_samples)).astype(int), 0, sh - 1)
         prof = dist_smooth[ys, xs]
         end_min = min(float(prof[0]), float(prof[-1]))
-        return end_min > 1e-3 and float(prof.min()) < 0.85 * end_min
+        if end_min <= 1e-3 or float(prof.min()) >= 0.85 * end_min:
+            return False
+        raw_prof = raw_dist_smooth[ys, xs]
+        raw_end_min = min(float(raw_prof[0]), float(raw_prof[-1]))
+        has_geom_neck = raw_end_min > 1e-3 and float(raw_prof.min()) < 0.88 * raw_end_min
+        bh_peak = float(bh_smooth[ys[2:-2], xs[2:-2]].max()) if n_samples > 5 else 0.0
+        has_dark_crease = bh_peak >= 22.0
+        return has_geom_neck or has_dark_crease
 
     filtered_peaks: list[tuple[float, float]] = []
     for cx, cy in sorted(
@@ -188,6 +202,7 @@ class _SelectiveBgEngine:
         self._frame_count = 0
         self._ref_luma: float | None = None
         self._clean_bg_bgr: np.ndarray | None = None
+        self._clean_bg_l: np.ndarray | None = None
         self._k_open = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
         close_sz = 13 if config.detect_space == "camera_roi" else 5
         self._k_close = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (close_sz, close_sz))
@@ -203,20 +218,39 @@ class _SelectiveBgEngine:
         self._frame_count = 0
         self._ref_luma = None
         self._clean_bg_bgr = None
+        self._clean_bg_l = None
 
-    def _compensate_illumination(self, bgr: np.ndarray) -> np.ndarray:
+    def _compensate_illumination(self, bgr: np.ndarray, protect_mask: np.ndarray | None = None) -> np.ndarray:
         if not self.config.illumination_normalization:
             return bgr
         lab = cv2.cvtColor(bgr, cv2.COLOR_BGR2LAB)
         l_chan, a_chan, b_chan = cv2.split(lab)
-        curr_med = float(np.median(l_chan))
-        if curr_med < 5.0:
-            return bgr
-        if self._ref_luma is None:
-            self._ref_luma = curr_med
+
+        # Measure gain on identical bare pixels in current frame vs clean background reference
+        # so entering/large foreground cartons never bias global illumination gain.
+        bare = (~protect_mask) if protect_mask is not None else None
+        if self._clean_bg_bgr is not None and self._clean_bg_bgr.shape[:2] == bgr.shape[:2]:
+            if self._clean_bg_l is None or self._clean_bg_l.shape[:2] != bgr.shape[:2]:
+                clean_u8 = np.clip(self._clean_bg_bgr, 0, 255).astype(np.uint8)
+                self._clean_bg_l = cv2.cvtColor(clean_u8, cv2.COLOR_BGR2LAB)[:, :, 0]
+            clean_l = self._clean_bg_l
+            if bare is not None and int(np.count_nonzero(bare)) >= max(64, int(0.15 * bgr.shape[0] * bgr.shape[1])):
+                curr_med = float(np.median(l_chan[bare]))
+                ref_med = float(np.median(clean_l[bare]))
+            else:
+                curr_med = float(np.median(l_chan))
+                ref_med = float(np.median(clean_l))
         else:
-            self._ref_luma = 0.992 * self._ref_luma + 0.008 * curr_med
-        gain = float(np.clip(self._ref_luma / curr_med, 0.45, 2.2))
+            curr_med = float(np.median(l_chan))
+            if self._ref_luma is None:
+                self._ref_luma = curr_med
+            ref_med = self._ref_luma
+
+        if curr_med < 5.0 or ref_med < 5.0:
+            return bgr
+        gain = float(np.clip(ref_med / curr_med, 0.55, 1.85))
+        if abs(gain - 1.0) < 0.03:
+            return bgr
         l_comp = np.clip(l_chan.astype(np.float32) * gain, 0.0, 255.0).astype(np.uint8)
         return cv2.cvtColor(cv2.merge([l_comp, a_chan, b_chan]), cv2.COLOR_LAB2BGR)
 
@@ -227,11 +261,7 @@ class _SelectiveBgEngine:
         protected_boxes: list[tuple[float, float, float, float]] | None = None,
     ) -> tuple[np.ndarray, np.ndarray]:
         self._frame_count += 1
-        norm_bgr = self._compensate_illumination(bgr)
-        h, w = norm_bgr.shape[:2]
-
-        if self._clean_bg_bgr is None or self._clean_bg_bgr.shape[:2] != (h, w):
-            self._clean_bg_bgr = norm_bgr.astype(np.float32)
+        h, w = bgr.shape[:2]
 
         protect_mask = np.zeros((h, w), dtype=bool)
         if protected_boxes:
@@ -243,10 +273,16 @@ class _SelectiveBgEngine:
                 if x1 > x0 and y1 > y0:
                     protect_mask[y0:y1, x0:x1] = True
 
+        norm_bgr = self._compensate_illumination(bgr, protect_mask=protect_mask)
+
+        if self._clean_bg_bgr is None or self._clean_bg_bgr.shape[:2] != (h, w):
+            self._clean_bg_bgr = norm_bgr.astype(np.float32)
+
         if self._frame_count <= self.config.warmup_frames:
             raw_fg = self.bg_sub.apply(norm_bgr, learningRate=0.08)
             fg_bin = np.where(raw_fg == 255, 255, 0).astype(np.uint8)
             cv2.accumulateWeighted(norm_bgr, self._clean_bg_bgr, 0.15)
+            self._clean_bg_l = None
         else:
             # Step 1: evaluate foreground with lr=0.0 so stationary/jammed objects never corrupt MOG2
             raw_fg = self.bg_sub.apply(norm_bgr, learningRate=0.0)
@@ -263,9 +299,11 @@ class _SelectiveBgEngine:
             fg_bin = np.where((fg_mog2 > 0) | diff_fg, 255, 0).astype(np.uint8)
 
             fg_ratio = float(np.count_nonzero(fg_bin)) / float(max(1, fg_bin.size))
-            if fg_ratio > 0.78:
+            flash_thresh = 0.92 if self.config.detect_space == "camera_roi" else 0.78
+            if fg_ratio > flash_thresh:
                 self.bg_sub.apply(norm_bgr, learningRate=0.35)
                 cv2.accumulateWeighted(norm_bgr, self._clean_bg_bgr, 0.35)
+                self._clean_bg_l = None
                 return np.zeros((h, w), dtype=np.uint8), norm_bgr
 
             # Step 3: selective background learning ONLY on bare unprotected pixels on alternating moving frames
@@ -277,6 +315,7 @@ class _SelectiveBgEngine:
                 self.bg_sub.apply(bg_feed, learningRate=0.008)
                 bare_u8 = (~skip_update).astype(np.uint8)
                 cv2.accumulateWeighted(norm_bgr, self._clean_bg_bgr, 0.025, mask=bare_u8)
+                self._clean_bg_l = None
 
         clean = cv2.morphologyEx(fg_bin, cv2.MORPH_OPEN, self._k_open)
         clean = cv2.morphologyEx(clean, cv2.MORPH_CLOSE, self._k_close)
@@ -449,6 +488,10 @@ class _CameraRoiClassicalDetector:
         mid_w = geometry.img_to_world(mid_img)
         cm_40 = max(1.0, float(np.linalg.norm(mid_w[1] - mid_w[0])))
         self.approx_px_per_cm = 40.0 / cm_40
+        dilated_roi = cv2.dilate(geometry.roi_mask, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (17, 17)))
+        self._roi_crop_mask_full = dilated_roi[self.crop_y1 : self.crop_y2, self.crop_x1 : self.crop_x2]
+        self._roi_crop_scaled: np.ndarray | None = None
+        self._roi_crop_scaled_shape: tuple[int, int] | None = None
 
     def reset(self) -> None:
         self.bg_engine.reset()
@@ -494,6 +537,12 @@ class _CameraRoiClassicalDetector:
 
         num_labels, labels, stats, _ = cv2.connectedComponentsWithStats(clean)
         ch, cw = clean.shape
+        if self._roi_crop_scaled is None or self._roi_crop_scaled_shape != (ch, cw):
+            self._roi_crop_scaled = cv2.resize(
+                self._roi_crop_mask_full, (cw, ch), interpolation=cv2.INTER_NEAREST
+            )
+            self._roi_crop_scaled_shape = (ch, cw)
+        roi_crop = self._roi_crop_scaled
         scaled_px_per_cm = self.approx_px_per_cm * det_scale
         px_area_cm2 = 1.0 / max(1e-3, scaled_px_per_cm * scaled_px_per_cm)
         fg_img_full = np.zeros((self.geometry.frame_height, self.geometry.frame_width), dtype=np.uint8)
@@ -508,7 +557,11 @@ class _CameraRoiClassicalDetector:
             pad = 2
             x0, y0 = max(0, x - pad), max(0, y - pad)
             x1, y1 = min(cw, x + w + pad), min(ch, y + h + pad)
-            comp_mask = ((labels[y0:y1, x0:x1] == label_id).astype(np.uint8)) * 255
+            comp_local = labels[y0:y1, x0:x1] == label_id
+            roi_local = roi_crop[y0:y1, x0:x1] > 0
+            if int(np.count_nonzero(comp_local & roi_local)) < max(16, int(0.12 * area_px)):
+                continue
+            comp_mask = (comp_local.astype(np.uint8)) * 255
             comp_bgr = norm_crop[y0:y1, x0:x1]
 
             aspect = max(w / max(1.0, float(h)), h / max(1.0, float(w)))
@@ -536,6 +589,12 @@ class _CameraRoiClassicalDetector:
                 ys, xs = np.nonzero(sm)
                 if len(xs) == 0:
                     continue
+                # Ensure physical base band of 3D item touches the calibrated conveyor ROI (filters background blur)
+                y_bot_thresh = float(ys.min()) + 0.65 * max(1.0, float(ys.max() - ys.min()))
+                bot_sel = ys >= y_bot_thresh
+                bot_px = int(np.count_nonzero(bot_sel))
+                if bot_px > 0 and int(np.count_nonzero(roi_local[ys[bot_sel], xs[bot_sel]])) < max(3, int(0.15 * bot_px)):
+                    continue
                 bx1 = float(self.crop_x1 + (x0 + int(xs.min())) * inv_scale)
                 by1 = float(self.crop_y1 + (y0 + int(ys.min())) * inv_scale)
                 bx2 = float(self.crop_x1 + (x0 + int(xs.max()) + 1) * inv_scale)
@@ -548,9 +607,10 @@ class _CameraRoiClassicalDetector:
                     inv_scale=inv_scale,
                     fallback_bbox_img=(bx1, by1, bx2, by2),
                 )
+                y_near_pad = max(20.0, 0.45 * self.geometry.belt_width_cm)
                 if not (
-                    -15.0 <= world_x <= self.geometry.belt_length_cm + 15.0
-                    and -12.0 <= world_y <= self.geometry.belt_width_cm + 12.0
+                    -12.0 <= world_x <= self.geometry.belt_length_cm + 12.0
+                    and -10.0 <= world_y <= self.geometry.belt_width_cm + y_near_pad
                 ):
                     continue
 

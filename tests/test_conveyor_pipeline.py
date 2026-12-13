@@ -10,28 +10,16 @@ import numpy as np
 from fastapi.testclient import TestClient
 
 TASK1_ROOT = Path(__file__).resolve().parents[1]
-REPO_ROOT = TASK1_ROOT.parent
+if str(TASK1_ROOT) not in sys.path:
+    sys.path.insert(0, str(TASK1_ROOT))
 
-try:
-    if str(REPO_ROOT) not in sys.path:
-        sys.path.insert(0, str(REPO_ROOT))
-    from task1_conveyor_counter.run_server import create_app
-    from task1_conveyor_counter.src.belt_speed import BeltSpeedEstimator
-    from task1_conveyor_counter.src.calibration import build_belt_geometry
-    from task1_conveyor_counter.src.config import BeltCalibrationConfig, BeltSpeedConfig, load_config
-    from task1_conveyor_counter.src.detector import ConveyorObjectDetector, split_touching_component
-    from task1_conveyor_counter.src.pipeline import GuardexConveyorMonitor
-    from task1_conveyor_counter.src.synthetic_cctv import belt_speed_schedule_cm_s, generate_cctv_conveyor_video
-except ImportError:
-    if str(TASK1_ROOT) not in sys.path:
-        sys.path.insert(0, str(TASK1_ROOT))
-    from run_server import create_app
-    from src.belt_speed import BeltSpeedEstimator
-    from src.calibration import build_belt_geometry
-    from src.config import BeltCalibrationConfig, BeltSpeedConfig, load_config
-    from src.detector import ConveyorObjectDetector, split_touching_component
-    from src.pipeline import GuardexConveyorMonitor
-    from src.synthetic_cctv import belt_speed_schedule_cm_s, generate_cctv_conveyor_video
+from run_server import create_app  # noqa: E402
+from src.belt_speed import BeltSpeedEstimator  # noqa: E402
+from src.calibration import build_belt_geometry  # noqa: E402
+from src.config import BeltCalibrationConfig, BeltSpeedConfig, load_config  # noqa: E402
+from src.detector import ConveyorObjectDetector, split_touching_component  # noqa: E402
+from src.pipeline import GuardexConveyorMonitor  # noqa: E402
+from src.synthetic_cctv import belt_speed_schedule_cm_s, generate_cctv_conveyor_video  # noqa: E402
 
 
 def test_perspective_calibration_roundtrip() -> None:
@@ -131,6 +119,16 @@ def test_fastapi_endpoints(tmp_path: Path) -> None:
         assert "total_count" in data
         assert "belt_speed_cm_s" in data
         assert "active_objects" in data
+        assert "capture_lag_ms" in data
+        assert "dropped_frames" in data
+
+        r_health = client.get("/api/health")
+        assert r_health.status_code == 200
+        hdata = r_health.json()
+        assert hdata["status"] in ("ok", "degraded")
+        assert "camera_connected" in hdata
+        assert "processing_fps" in hdata
+        assert "capture_lag_ms" in hdata
 
         r_csv = client.get("/api/export.csv")
         assert r_csv.status_code == 200

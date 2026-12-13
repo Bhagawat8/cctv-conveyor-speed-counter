@@ -2,7 +2,17 @@
 
 Industry-grade, CPU-first edge analytics built for existing fixed factory CCTV cameras (`RTSP` / `USB` / `Video`). Delivers all three live operational numbers in real time without GPU servers or cloud round-trips.
 
-> **Standalone GitHub Ready:** Every runtime file, test, config, sample asset, and doc required for Task 1 lives inside this folder.
+> **Standalone GitHub Ready:** Every runtime file, test, config, sample asset, CI workflow, and preview image required for Task 1 lives inside this folder.
+
+## Visual Results & Live Web Dashboard
+
+| Live FastAPI Supervisor UI (`http://127.0.0.1:8001`) |
+|:---:|
+| ![Guardex Conveyor Supervisor Live Dashboard](docs/dashboard_live.png) |
+
+| Running (`JAM ALERT`, `35.6 cm/s`) vs. Stopped (`0.0 cm/s`) | Real Factory Case-Taper Rollers (`camera_roi`, `ROLLER ACTIVE`) |
+|:---:|:---:|
+| ![Running & Jam Alert vs Stopped Conveyor State](docs/preview_cctv_states.png) | ![Real Factory Case Taper Roller Conveyor (camera_roi Mode)](docs/preview_roller_active.png) |
 
 ## Architecture at a Glance
 
@@ -26,7 +36,7 @@ flowchart LR
 | **Off-Angle CCTV & Tall Cartons** | 4-corner planar homography (`rectified` 480px strip + `camera_roi` un-stretched 3D box mode with `bottom_contact` anchoring) | Accurate metric `cm/s` speed anywhere on the belt; projects tall 3D boxes from their physical base band |
 | **Belt Slowdown, Stops & Jams** | Selective per-pixel background engine (`lr=0.0` eval + unprotected bare-belt update) + `ITEM_JAMMED` alert | Stationary boxes never fade into background even across prolonged 60+ frame halts or jams |
 | **Flush-Touching & Merging Packs** | Downscaled Sobel + `2.2x` Black-Hat crease watershed reinforced by active track `guide_points` | Prevents two separately tracked items from merging mid-belt (`< 2ms` watershed step) |
-| **Changing Light & RTSP Drops** | CIELAB luminance gain stabilization + MOG2 shadow mask + exponential-backoff RTSP watchdog | Resists lighting shifts; auto-reconnects dropped streams; `X-API-Key` protects control APIs |
+| **Changing Light & RTSP Drops** | CIELAB luminance gain stabilization on bare pixels + non-blocking producer capture thread (`_capture_loop`) + exponential-backoff RTSP watchdog | Resists lighting shifts; drops stale frames instead of building queue lag; auto-reconnects; `X-API-Key` + `/api/health` |
 | **CPU-First + Optional AI Upgrade** | Runs classical mode natively at edge FPS; pluggable `--mode onnx` adapter via CPU ONNX Runtime | Zero GPU dependency today with an instant path to custom product-specific ONNX nano models |
 
 ## Live Numbers Measured
@@ -40,18 +50,20 @@ flowchart LR
 * **Slowdowns, Stops & Prolonged Jams:** Selective per-pixel background protection evaluates MOG2 with `learningRate = 0.0` so foreground items never fade into the background during slowdowns or jams, updating bare-belt pixels only when active tracks are excluded and belt flow is moving.
 * **Changing Light & Shadows:** CIELAB luminance gain normalization, MOG2 shadow suppression, high-pass optical flow illumination normalization, and an anti-flash guard prevent ambient lighting shifts from creating false counts.
 * **Jam / Slippage Detection:** Flags `ITEM_JAMMED` when the belt runs (`>= 6 cm/s`) while an item remains stalled (`< 30%` of belt speed).
-* **RTSP Resilience & Auth Guard:** Automatic exponential-backoff reconnect (`0.5s`–`5s`) with telemetry alerts plus optional `X-API-Key` header protection via the `GUARDEX_API_KEY` environment variable ([run_server.py](run_server.py)).
+* **RTSP Resilience, Low-Latency Capture & Auth Guard:** A dedicated non-blocking capture producer thread (`_capture_loop` in [run_server.py](run_server.py)) continuously drains live RTSP/webcam streams (`CAP_PROP_BUFFERSIZE=1`) into a newest-frame buffer slot so processing spikes never build capture lag, exposes `GET /api/health` (`capture_lag_ms`, `dropped_frames`, `reconnect_count`), automatically reconnects (`0.5s`–`5s` backoff), and optionally enforces `X-API-Key` via `GUARDEX_API_KEY`.
 * **Operational Scope Note:** Assumes a stationary CCTV mount above the belt, forward belt travel, and at least ~`25%` visible micro-textured belt surface between objects (smooth mirror-polished belts or heavy overhead tall-box parallax require physical ruler/tachometer calibration tuning).
 
 ## Repository Contents
 ```text
 task1_conveyor_counter/
+├── .github/workflows/ci.yml                    # GitHub Actions CI: pip install, ruff check, pytest -v
 ├── config.json                                 # Calibration, detector, belt flow & tracker parameters
 ├── objective.txt                               # Project specification & business constraints
 ├── requirements.txt                            # Standalone Task 1 Python dependencies
 ├── run_cli.py                                  # Headless / OpenCV HUD / video & CSV exporter
-├── run_server.py                               # FastAPI server + Guardex live web dashboard
+├── run_server.py                               # FastAPI server + non-blocking capture + Guardex live dashboard
 ├── benchmark.py                                # Quantitative FPS, speed MAE & count accuracy benchmark
+├── docs/                                       # Dashboard UI screenshot & CV state previews for README
 ├── src/
 │   ├── __init__.py
 │   ├── belt_speed.py                           # Bare-belt optical flow & phase correlation estimator
@@ -131,7 +143,9 @@ Run standalone inside `task1_conveyor_counter/`:
 pytest -v
 python benchmark.py
 ```
-Tests verify **9 / 9** scenarios (`103.85s`): perspective homography roundtrip, full 22s off-angle CCTV benchmark (`10/10` = `100.0%` counts, `0.61 cm/s` belt MAE, `2.98 cm/s` object speed MAE at `23.5 avg CPU FPS` in `benchmark.py`), 60+ frame jammed-item retention (`ITEM_JAMMED`), real `onnxruntime.InferenceSession` box decoding and class naming, `X-API-Key` security + RTSP reconnect watchdog, bi-directional reverse belt + edge-strip flow fallback, track-guided merge splitting + `bottom_contact` tall-box anchoring, `ROLLER ACTIVE` state on stationary-weave roller conveyors, and FastAPI endpoints.
+Tests verify **9 / 9** scenarios (standalone `pytest -v`): perspective homography roundtrip, full 22s off-angle CCTV benchmark (`10/10` = `100.0%` counts, `0.61 cm/s` belt MAE, `2.8 cm/s` object speed MAE in `benchmark.py`, `0.0 cm/s` stopped belt median, `-28.79 cm/s` reverse velocity; live warm dashboard renders at `~14.6 FPS` CPU), 60+ frame jammed-item retention (`ITEM_JAMMED`), real `onnxruntime.InferenceSession` box decoding and class naming, `X-API-Key` security + RTSP reconnect watchdog, bi-directional reverse belt + edge-strip flow fallback, track-guided merge splitting + `bottom_contact` tall-box anchoring, `ROLLER ACTIVE` state on stationary-weave roller conveyors (`sample_data/8686-213189350.mp4`), and FastAPI `/api/metrics`, `/api/health`, `/api/export.csv` endpoints.
+
+CI runs automatically via [.github/workflows/ci.yml](.github/workflows/ci.yml) (`ruff check .` + `pytest -v`).
 
 ### Multi-Camera / Container Deployment (`docker-compose.yml`)
 Launch two pre-configured conveyor lines side by side using `GUARDEX_CONFIG`:

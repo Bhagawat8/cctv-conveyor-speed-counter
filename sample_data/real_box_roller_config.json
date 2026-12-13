@@ -22,19 +22,19 @@
   "detector": {
     "mode": "classical",
     "detect_space": "camera_roi",
-    "min_object_area_cm2": 220.0,
-    "max_object_area_cm2": 7500.0,
-    "typical_single_area_cm2": 2600.0,
+    "min_object_area_cm2": 320.0,
+    "max_object_area_cm2": 14000.0,
+    "typical_single_area_cm2": 5200.0,
     "split_touching_objects": true,
-    "watershed_area_trigger_ratio": 1.48,
-    "watershed_min_peak_dist_cm": 24.0,
+    "watershed_area_trigger_ratio": 1.55,
+    "watershed_min_peak_dist_cm": 34.0,
     "shadow_suppression": true,
     "illumination_normalization": true,
     "mog2_var_threshold": 24.0,
     "mog2_history": 400,
     "slow_freeze_speed_cm_s": 5.0,
     "warmup_frames": 25,
-    "roi_vertical_expand_ratio": 0.95
+    "roi_vertical_expand_ratio": 0.78
   },
   "belt_speed": {
     "ema_alpha": 0.3,

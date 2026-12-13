@@ -42,6 +42,11 @@ class GuardexConveyorMonitor:
         config: ConveyorMonitorConfig,
         enable_telemetry_db: bool = True,
     ) -> None:
+        try:
+            cv2.ocl.setUseOpenCL(False)
+        except Exception:
+            pass
+        _ = cv2.cvtColor(np.zeros((128, 128, 3), dtype=np.uint8), cv2.COLOR_BGR2LAB)
         self.config = config
         self.enable_telemetry_db = enable_telemetry_db
         self.geometry: BeltGeometry | None = None

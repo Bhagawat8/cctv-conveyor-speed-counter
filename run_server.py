@@ -72,10 +72,22 @@ class ConveyorStreamService:
         self._lock = threading.Lock()
         self._stop_event = threading.Event()
         self._thread: threading.Thread | None = None
+        self._capture_thread: threading.Thread | None = None
+        self._buf_cond = threading.Condition()
+        self._buf_frame = None
+        self._buf_seq: int = 0
+        self._buf_is_live: bool = False
+        self._buf_frame_period: float = 1.0 / max(1.0, float(self.config.target_fps))
+        self._buf_sim_idx: int = 0
+        self._buf_capture_ts: float = 0.0
+        self._buf_consumed: bool = True
+        self._buf_reset_pending: bool = False
         self.loop_video = True
         self.paused = False
         self.camera_connected = True
         self.reconnect_count = 0
+        self.dropped_frames = 0
+        self.capture_lag_ms = 0.0
 
         self._latest_annotated_jpeg: bytes | None = None
         self._latest_raw_jpeg: bytes | None = None
@@ -96,6 +108,8 @@ class ConveyorStreamService:
             "detector_status": "Initializing...",
             "camera_connected": True,
             "reconnect_count": 0,
+            "dropped_frames": 0,
+            "capture_lag_ms": 0.0,
             "source": self.config.source,
             "paused": False,
         }
@@ -105,12 +119,22 @@ class ConveyorStreamService:
             return
         self._ensure_default_demo()
         self._stop_event.clear()
+        with self._buf_cond:
+            self._buf_frame = None
+            self._buf_consumed = True
+            self._buf_reset_pending = False
+        self._capture_thread = threading.Thread(target=self._capture_loop, daemon=True)
+        self._capture_thread.start()
         self._thread = threading.Thread(target=self._run_loop, daemon=True)
         self._thread.start()
 
     def stop(self) -> None:
         self._stop_event.set()
-        if self._thread is not None:
+        with self._buf_cond:
+            self._buf_cond.notify_all()
+        if self._capture_thread is not None and self._capture_thread.is_alive():
+            self._capture_thread.join(timeout=3.0)
+        if self._thread is not None and self._thread.is_alive():
             self._thread.join(timeout=3.0)
         if self.monitor.telemetry is not None:
             self.monitor.telemetry.close()
@@ -136,120 +160,201 @@ class ConveyorStreamService:
                 generate_cctv_conveyor_video(p, self.config.calibration)
             cap = cv2.VideoCapture(str(p))
 
+        if is_live:
+            try:
+                cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+            except Exception:
+                pass
+
         fps = cap.get(cv2.CAP_PROP_FPS)
         if not fps or fps <= 1.0 or fps > 120.0:
             fps = self.config.target_fps
         return cap, is_live, float(fps)
 
-    def _run_loop(self) -> None:
+    def _capture_loop(self) -> None:
+        """Non-blocking producer thread: drains live RTSP/webcam into a newest-frame slot without queue lag."""
         cap, is_live, src_fps = self._open_capture()
         frame_period = 1.0 / max(1.0, src_fps)
         sim_idx = 0
         fail_streak = 0
         backoff_s = 0.5
+        pending_reset = False
 
-        while not self._stop_event.is_set():
-            if self.paused:
-                time.sleep(0.05)
-                continue
-
-            if not cap.isOpened():
-                self.camera_connected = False
-                if is_live:
-                    self.reconnect_count += 1
-                time.sleep(backoff_s)
-                backoff_s = min(5.0, backoff_s * 1.5)
-                cap, is_live, src_fps = self._open_capture()
-                frame_period = 1.0 / max(1.0, src_fps)
-                continue
-
-            t_frame_start = time.perf_counter()
-            ok, frame = cap.read()
-            if not ok:
-                if not is_live and self.loop_video:
-                    cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
-                    self.monitor.reset_pipeline(self._runtime_config())
-                    if self.monitor.telemetry is not None:
-                        self.monitor.telemetry.clear_session()
-                    sim_idx = 0
+        try:
+            while not self._stop_event.is_set():
+                if self.paused and not is_live:
+                    self._stop_event.wait(0.05)
                     continue
-                fail_streak += 1
-                if is_live and fail_streak >= 8:
+
+                if not cap.isOpened():
                     self.camera_connected = False
-                    self.reconnect_count += 1
-                    if self.monitor.telemetry is not None:
-                        self.monitor.telemetry.record_alert(
-                            "CAMERA_RECONNECTING",
-                            "warning",
-                            f"Live stream dropped; attempting reconnect #{self.reconnect_count}",
-                        )
-                    cap.release()
-                    time.sleep(backoff_s)
+                    if is_live:
+                        self.reconnect_count += 1
+                    self._stop_event.wait(backoff_s)
                     backoff_s = min(5.0, backoff_s * 1.5)
                     cap, is_live, src_fps = self._open_capture()
-                    fail_streak = 0
+                    frame_period = 1.0 / max(1.0, src_fps)
                     continue
-                time.sleep(0.1)
-                continue
 
-            if not self.camera_connected and is_live:
+                ok, frame = cap.read()
+                if not ok:
+                    if not is_live and self.loop_video:
+                        cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
+                        sim_idx = 0
+                        pending_reset = True
+                        continue
+                    fail_streak += 1
+                    if is_live and fail_streak >= 8:
+                        self.camera_connected = False
+                        self.reconnect_count += 1
+                        if self.monitor.telemetry is not None:
+                            self.monitor.telemetry.record_alert(
+                                "CAMERA_RECONNECTING",
+                                "warning",
+                                f"Live stream dropped; attempting reconnect #{self.reconnect_count}",
+                            )
+                        cap.release()
+                        self._stop_event.wait(backoff_s)
+                        backoff_s = min(5.0, backoff_s * 1.5)
+                        cap, is_live, src_fps = self._open_capture()
+                        frame_period = 1.0 / max(1.0, src_fps)
+                        fail_streak = 0
+                        continue
+                    self._stop_event.wait(0.05)
+                    continue
+
+                if not self.camera_connected and is_live:
+                    self.camera_connected = True
+                    backoff_s = 0.5
+                    if self.monitor.telemetry is not None:
+                        self.monitor.telemetry.record_alert(
+                            "CAMERA_RECOVERED",
+                            "info",
+                            f"Live stream reconnected cleanly after {self.reconnect_count} attempt(s)",
+                        )
+                fail_streak = 0
                 self.camera_connected = True
-                backoff_s = 0.5
-                if self.monitor.telemetry is not None:
-                    self.monitor.telemetry.record_alert(
-                        "CAMERA_RECOVERED",
-                        "info",
-                        f"Live stream reconnected cleanly after {self.reconnect_count} attempt(s)",
+                t_cap = time.perf_counter()
+
+                if is_live:
+                    with self._buf_cond:
+                        if not self._buf_consumed:
+                            self.dropped_frames += 1
+                        self._buf_frame = frame
+                        self._buf_seq += 1
+                        self._buf_is_live = True
+                        self._buf_frame_period = frame_period
+                        self._buf_sim_idx = 0
+                        self._buf_capture_ts = t_cap
+                        self._buf_consumed = False
+                        self._buf_cond.notify_all()
+                else:
+                    sim_idx += 1
+                    with self._buf_cond:
+                        while not self._buf_consumed and not self._stop_event.is_set():
+                            self._buf_cond.wait(timeout=0.05)
+                        if self._stop_event.is_set():
+                            break
+                        self._buf_frame = frame
+                        self._buf_seq += 1
+                        self._buf_is_live = False
+                        self._buf_frame_period = frame_period
+                        self._buf_sim_idx = sim_idx
+                        self._buf_capture_ts = t_cap
+                        self._buf_reset_pending = pending_reset
+                        pending_reset = False
+                        self._buf_consumed = False
+                        self._buf_cond.notify_all()
+        finally:
+            cap.release()
+
+    def _run_loop(self) -> None:
+        """Processing consumer thread: reads newest captured frame, updates CV pipeline and telemetry."""
+        if self._capture_thread is None or not self._capture_thread.is_alive():
+            self._capture_thread = threading.Thread(target=self._capture_loop, daemon=True)
+            self._capture_thread.start()
+
+        try:
+            while not self._stop_event.is_set():
+                if self.paused:
+                    self._stop_event.wait(0.05)
+                    continue
+
+                with self._buf_cond:
+                    while (self._buf_consumed or self._buf_frame is None) and not self._stop_event.is_set():
+                        self._buf_cond.wait(timeout=0.1)
+                    if self._stop_event.is_set():
+                        break
+                    frame = self._buf_frame
+                    is_live = self._buf_is_live
+                    frame_period = self._buf_frame_period
+                    sim_idx = self._buf_sim_idx
+                    cap_ts = self._buf_capture_ts
+                    do_loop_reset = self._buf_reset_pending
+                    self._buf_reset_pending = False
+                    self._buf_consumed = True
+                    self._buf_cond.notify_all()
+
+                if frame is None:
+                    continue
+
+                t_frame_start = time.perf_counter()
+                self.capture_lag_ms = max(0.0, (t_frame_start - cap_ts) * 1000.0)
+                dt_step = None if is_live else frame_period
+                sim_t = None if is_live else (sim_idx * frame_period)
+
+                with self._lock:
+                    if do_loop_reset:
+                        self.monitor.reset_pipeline(self._runtime_config())
+                        if self.monitor.telemetry is not None:
+                            self.monitor.telemetry.clear_session()
+                    raw_resized = self.monitor._resize_frame(frame)
+                    annotated, metrics, _trk, _belt = self.monitor.process_frame(
+                        frame, dt=dt_step, sim_time_s=sim_t
                     )
-            fail_streak = 0
-            self.camera_connected = True
 
-            sim_idx += 1
-            dt_step = None if is_live else frame_period
-            sim_t = None if is_live else (sim_idx * frame_period)
+                    ok_ann, buf_ann = cv2.imencode(".jpg", annotated, [cv2.IMWRITE_JPEG_QUALITY, 82])
+                    ok_raw, buf_raw = cv2.imencode(".jpg", raw_resized, [cv2.IMWRITE_JPEG_QUALITY, 86])
+                    if ok_ann:
+                        self._latest_annotated_jpeg = buf_ann.tobytes()
+                    if ok_raw:
+                        self._latest_raw_jpeg = buf_raw.tobytes()
 
-            with self._lock:
-                raw_resized = self.monitor._resize_frame(frame)
-                annotated, metrics, _trk, _belt = self.monitor.process_frame(
-                    frame, dt=dt_step, sim_time_s=sim_t
-                )
+                    self._latest_metrics = {
+                        "frame_index": metrics.frame_index,
+                        "timestamp_s": metrics.timestamp_s,
+                        "processing_fps": metrics.processing_fps,
+                        "line_status": metrics.line_status,
+                        "total_count": metrics.total_count,
+                        "items_per_minute": metrics.items_per_minute,
+                        "belt_speed_cm_s": metrics.belt_speed_cm_s,
+                        "belt_speed_m_s": metrics.belt_speed_m_s,
+                        "belt_confidence": metrics.belt_confidence,
+                        "belt_method": metrics.belt_method,
+                        "active_objects": metrics.active_objects,
+                        "detector_mode": metrics.detector_mode,
+                        "detect_space": self.config.detector.detect_space,
+                        "detector_status": self.monitor.detector.status_message if self.monitor.detector else "",
+                        "camera_connected": self.camera_connected,
+                        "reconnect_count": self.reconnect_count,
+                        "dropped_frames": self.dropped_frames,
+                        "capture_lag_ms": round(self.capture_lag_ms, 2),
+                        "source": self.config.source,
+                        "paused": self.paused,
+                    }
 
-                ok_ann, buf_ann = cv2.imencode(".jpg", annotated, [cv2.IMWRITE_JPEG_QUALITY, 82])
-                ok_raw, buf_raw = cv2.imencode(".jpg", raw_resized, [cv2.IMWRITE_JPEG_QUALITY, 86])
-                if ok_ann:
-                    self._latest_annotated_jpeg = buf_ann.tobytes()
-                if ok_raw:
-                    self._latest_raw_jpeg = buf_raw.tobytes()
-
-                self._latest_metrics = {
-                    "frame_index": metrics.frame_index,
-                    "timestamp_s": metrics.timestamp_s,
-                    "processing_fps": metrics.processing_fps,
-                    "line_status": metrics.line_status,
-                    "total_count": metrics.total_count,
-                    "items_per_minute": metrics.items_per_minute,
-                    "belt_speed_cm_s": metrics.belt_speed_cm_s,
-                    "belt_speed_m_s": metrics.belt_speed_m_s,
-                    "belt_confidence": metrics.belt_confidence,
-                    "belt_method": metrics.belt_method,
-                    "active_objects": metrics.active_objects,
-                    "detector_mode": metrics.detector_mode,
-                    "detect_space": self.config.detector.detect_space,
-                    "detector_status": self.monitor.detector.status_message if self.monitor.detector else "",
-                    "camera_connected": self.camera_connected,
-                    "reconnect_count": self.reconnect_count,
-                    "source": self.config.source,
-                    "paused": self.paused,
-                }
-
-            # Pace file playback near real-time CCTV rate so live speed gauges read smoothly
-            if not is_live:
-                spent = time.perf_counter() - t_frame_start
-                sleep_s = frame_period - spent
-                if sleep_s > 0.002:
-                    time.sleep(sleep_s)
-
-        cap.release()
+                # Pace file playback near real-time CCTV rate so live speed gauges read smoothly
+                if not is_live:
+                    spent = time.perf_counter() - t_frame_start
+                    sleep_s = frame_period - spent
+                    if sleep_s > 0.002:
+                        self._stop_event.wait(sleep_s)
+        finally:
+            self._stop_event.set()
+            with self._buf_cond:
+                self._buf_cond.notify_all()
+            if self._capture_thread is not None and self._capture_thread.is_alive():
+                self._capture_thread.join(timeout=2.0)
 
     def _runtime_config(self) -> ConveyorMonitorConfig:
         cfg = self.config.model_copy(deep=True)
@@ -271,11 +376,23 @@ class ConveyorStreamService:
             if self.monitor.telemetry is not None:
                 self.monitor.telemetry.clear_session()
 
-        # Restart worker cleanly so new VideoCapture opens immediately
+        # Restart capture producer & processing consumer cleanly so new VideoCapture opens immediately
         self._stop_event.set()
-        if self._thread is not None:
+        with self._buf_cond:
+            self._buf_cond.notify_all()
+        if self._capture_thread is not None and self._capture_thread.is_alive():
+            self._capture_thread.join(timeout=2.0)
+        if self._thread is not None and self._thread.is_alive():
             self._thread.join(timeout=2.0)
+        self.dropped_frames = 0
+        self.capture_lag_ms = 0.0
+        with self._buf_cond:
+            self._buf_frame = None
+            self._buf_consumed = True
+            self._buf_reset_pending = False
         self._stop_event.clear()
+        self._capture_thread = threading.Thread(target=self._capture_loop, daemon=True)
+        self._capture_thread.start()
         self._thread = threading.Thread(target=self._run_loop, daemon=True)
         self._thread.start()
 
@@ -367,6 +484,21 @@ def create_app(config_path: Path | None = None) -> FastAPI:
     @app.get("/api/metrics")
     def metrics():
         return service.get_metrics()
+
+    @app.get("/api/health")
+    def health():
+        m = service.get_metrics()
+        return {
+            "status": "ok" if service.camera_connected else "degraded",
+            "camera_connected": service.camera_connected,
+            "reconnect_count": service.reconnect_count,
+            "processing_fps": m.get("processing_fps", 0.0),
+            "capture_lag_ms": m.get("capture_lag_ms", 0.0),
+            "dropped_frames": m.get("dropped_frames", 0),
+            "detector_mode": m.get("detector_mode", "classical"),
+            "detect_space": m.get("detect_space", "rectified"),
+            "source": m.get("source", ""),
+        }
 
     @app.post("/api/calibration", dependencies=[Depends(require_api_key)])
     def update_calibration(payload: CalibrationPayload):
